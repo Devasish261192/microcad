@@ -1,0 +1,39 @@
+{
+  "schema_version": "1.0",
+  "part_name": "L_Bracket_Reference",
+  "units": "mm",
+  "features": [
+    {
+      "id": "base_plate",
+      "type": "box",
+      "op": "union",
+      "dims_mm": {
+        "length": 60.0,
+        "width": 40.0,
+        "height": 5.0
+      },
+      "origin_mm": [0.0, 0.0, 0.0]
+    },
+    {
+      "id": "vertical_wall",
+      "type": "box",
+      "op": "union",
+      "dims_mm": {
+        "length": 5.0,
+        "width": 40.0,
+        "height": 35.0
+      },
+      "origin_mm": [0.0, 0.0, 5.0]
+    },
+    {
+      "id": "mount_hole_1",
+      "type": "cylinder",
+      "op": "cut",
+      "dims_mm": {
+        "radius": 4.0,
+        "height": 10.0
+      },
+      "origin_mm": [35.0, 20.0, -1.0]
+    }
+  ]
+}

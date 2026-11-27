@@ -11,6 +11,7 @@ env/
 *.img
 *.apk
 *.FCStd1
+out_cad/
 experiment_logs/raw_sessions/
 
 # Android / Gradle
