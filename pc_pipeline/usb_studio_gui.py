@@ -85,7 +85,9 @@ class UsbStudioApp:
         self.af_var = tk.BooleanVar(value=True)
         tk.Checkbutton(ctrl, text="Auto Focus (Continuous)", variable=self.af_var, bg="#1B1B1B", fg="white", selectcolor="#333333", command=self._send_camera).pack(anchor="w")
         self.flash_var = tk.BooleanVar(value=False)
-        tk.Checkbutton(ctrl, text="Flash / Torch ON", variable=self.flash_var, bg="#1B1B1B", fg="#FFD166", selectcolor="#333333", command=self._send_camera).pack(anchor="w", pady=(2, 4))
+        tk.Checkbutton(ctrl, text="Flash / Torch ON", variable=self.flash_var, bg="#1B1B1B", fg="#FFD166", selectcolor="#333333", command=self._send_camera).pack(anchor="w", pady=(2, 2))
+        self.reticle_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(ctrl, text="Optical Reticle (Grid+Circles)", variable=self.reticle_var, bg="#1B1B1B", fg="#90E0EF", selectcolor="#333333").pack(anchor="w", pady=(0, 4))
 
         tk.Label(ctrl, text="Window Orientation", bg="#1B1B1B", fg="white").pack(anchor="w", pady=(2, 0))
         self.orient_var = tk.StringVar(value="Auto")
@@ -201,6 +203,12 @@ class UsbStudioApp:
                     # edge_raw arrives pre-rotated 90 deg CW from raw sensor
                     edge_disp = self._rotate_bgr(edge_raw, (rot_deg - 90) % 360)
                     cell_size = (400, 300) if rot_deg in (0, 180) else (300, 400)
+
+                    gray_sharp = cv2.cvtColor(rgb_disp, cv2.COLOR_BGR2GRAY)
+                    meta["sharpness"] = float(cv2.Laplacian(gray_sharp, cv2.CV_64F).var())
+                    if self.reticle_var.get():
+                        self._draw_optical_reticle(edge_disp)
+
                     quad = build_quad_view(rgb_disp, edge_disp, meta, cell_size=cell_size)
                     with self.frame_lock:
                         self.latest_quad = quad
@@ -222,6 +230,27 @@ class UsbStudioApp:
         if mode == "Portrait (270)":
             return 270
         return int(meta.get("rot_deg", 90)) % 360
+
+    @staticmethod
+    def _draw_optical_reticle(img: np.ndarray) -> None:
+        """Draw satellite-style boresight crosshair, concentric circles, and calibration grid."""
+        h, w = img.shape[:2]
+        cx, cy = w // 2, h // 2
+        grid_color = (0, 110, 110)
+        circle_color = (0, 220, 255)
+
+        step = max(32, min(w, h) // 8)
+        for x in range(cx % step, w, step):
+            cv2.line(img, (x, 0), (x, h), grid_color, 1)
+        for y in range(cy % step, h, step):
+            cv2.line(img, (0, y), (w, y), grid_color, 1)
+
+        for frac in (0.12, 0.25, 0.40):
+            r = int(min(w, h) * frac)
+            cv2.circle(img, (cx, cy), r, circle_color, 1)
+
+        cv2.line(img, (cx - 18, cy), (cx + 18, cy), (0, 255, 0), 1)
+        cv2.line(img, (cx, cy - 18), (cx, cy + 18), (0, 255, 0), 1)
 
     @staticmethod
     def _rotate_bgr(img: np.ndarray, deg: int) -> np.ndarray:
@@ -246,6 +275,7 @@ class UsbStudioApp:
             self.video_label.image = tk_img
             self.telem_var.set(
                 f"FPS: {meta.get('fps', 0.0):.1f} | Lux: {meta.get('lux', 0.0):.0f}\n"
+                f"Sharpness (MTF): {meta.get('sharpness', 0.0):.1f}\n"
                 f"A: ({meta.get('ax', 0.0):.1f}, {meta.get('ay', 0.0):.1f}, {meta.get('az', 0.0):.1f})"
             )
         self.root.after(30, self._refresh_ui)

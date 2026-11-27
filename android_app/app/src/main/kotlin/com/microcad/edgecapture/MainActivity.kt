@@ -366,33 +366,37 @@ class MainActivity : ComponentActivity() {
         val dev = cameraDevice ?: return
         val session = captureSession ?: return
         val yuvSurface = yuvReader?.surface ?: return
-        try {
-            val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val chars = activeCamId?.let { cm.getCameraCharacteristics(it) }
-            val evRange = chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
-            val maxFocus = chars?.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 10f
+        bgHandler?.post {
+            try {
+                val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                val chars = activeCamId?.let { cm.getCameraCharacteristics(it) }
+                val evRange = chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+                val maxFocus = chars?.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 10f
 
-            val req = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                addTarget(yuvSurface)
-                set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-                if (evRange != null) {
-                    val clampedEv = exposureEv.coerceIn(evRange.lower, evRange.upper)
-                    set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, clampedEv)
+                val req = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                    addTarget(yuvSurface)
+                    set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                    set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                    if (evRange != null) {
+                        val clampedEv = exposureEv.coerceIn(evRange.lower, evRange.upper)
+                        set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, clampedEv)
+                    }
+                    if (autoFocusEnabled) {
+                        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                    } else {
+                        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                        set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDist.coerceIn(0f, maxFocus))
+                    }
+                    set(
+                        CaptureRequest.FLASH_MODE,
+                        if (flashEnabled) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF,
+                    )
                 }
-                if (autoFocusEnabled) {
-                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                } else {
-                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
-                    set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDist.coerceIn(0f, maxFocus))
-                }
-                set(
-                    CaptureRequest.FLASH_MODE,
-                    if (flashEnabled) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF,
-                )
+                session.setRepeatingRequest(req.build(), null, bgHandler)
+            } catch (e: Exception) {
+                android.util.Log.e("EdgeCAD", "applyRepeatingPreview failed", e)
             }
-            session.setRepeatingRequest(req.build(), null, bgHandler)
-        } catch (_: Exception) {}
+        }
     }
 
     private fun computeSensorRotationDeg(accel: FloatArray): Int {

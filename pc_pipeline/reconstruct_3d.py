@@ -24,6 +24,43 @@ def generate_aruco_board(out_path: Path, marker_size_px: int = 400) -> None:
     print(f"Generated printable ArUco calibration board -> {out_path}")
 
 
+def generate_satellite_cal_target(out_path: Path, size_px: int = 1200) -> None:
+    """Generate a printable satellite-style optical calibration sheet (grid, squares, circles, ArUco)."""
+    canvas = np.full((size_px, size_px), 255, dtype=np.uint8)
+    step = 100
+    for i in range(0, size_px + 1, step):
+        cv2.line(canvas, (i, 0), (i, size_px), 200, 1)
+        cv2.line(canvas, (0, i), (size_px, i), 200, 1)
+
+    # Central checkerboard squares (6x6) for distortion & focal tuning
+    sq = 60
+    start = size_px // 2 - 3 * sq
+    for r in range(6):
+        for c in range(6):
+            if (r + c) % 2 == 0:
+                x0, y0 = start + c * sq, start + r * sq
+                cv2.rectangle(canvas, (x0, y0), (x0 + sq, y0 + sq), 0, -1)
+
+    # Concentric boresight circles & crosshair
+    center = (size_px // 2, size_px // 2)
+    for radius in (240, 340, 440):
+        cv2.circle(canvas, center, radius, 40, 2)
+    cv2.line(canvas, (center[0] - 480, center[1]), (center[0] + 480, center[1]), 80, 1)
+    cv2.line(canvas, (center[0], center[1] - 480), (center[0], center[1] + 480), 80, 1)
+
+    # 4 corner ArUco markers for metric scale
+    aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
+    m_px = 160
+    offsets = [(40, 40), (size_px - m_px - 40, 40), (40, size_px - m_px - 40), (size_px - m_px - 40, size_px - m_px - 40)]
+    for idx, (ox, oy) in enumerate(offsets):
+        marker = cv2.aruco.generateImageMarker(aruco_dict, idx, m_px)
+        canvas[oy : oy + m_px, ox : ox + m_px] = marker
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out_path), canvas)
+    print(f"Generated satellite optical calibration target -> {out_path}")
+
+
 def estimate_metric_scale_from_keyframes(
     session_dir: Path, marker_length_mm: float = 40.0
 ) -> tuple[float, int]:
@@ -147,11 +184,14 @@ def main() -> int:
     parser.add_argument("--shape", choices=["auto", "box", "cylinder"], default="auto", help="Primitive fit mode")
     parser.add_argument("--build-cad", action="store_true", help="Immediately compile via FreeCAD")
     parser.add_argument("--gen-board", type=Path, default=None, help="Generate ArUco calibration board PNG")
+    parser.add_argument("--gen-sat-target", type=Path, default=None, help="Generate satellite optical calibration PNG")
     args = parser.parse_args()
 
     try:
         if args.gen_board:
             generate_aruco_board(args.gen_board)
+        if args.gen_sat_target:
+            generate_satellite_cal_target(args.gen_sat_target)
         if args.session_dir:
             reconstruct_to_geometry_state(
                 args.session_dir,
@@ -160,7 +200,7 @@ def main() -> int:
                 shape=args.shape,
                 build_cad=args.build_cad,
             )
-        if not args.gen_board and not args.session_dir:
+        if not args.gen_board and not args.gen_sat_target and not args.session_dir:
             parser.print_help()
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
