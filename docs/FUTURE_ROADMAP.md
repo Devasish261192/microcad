@@ -18,7 +18,7 @@
 - **Phase 4 Deliverables:** `generate_paper_figures.py` + `paper/main.tex` (IEEE/ASME manuscript) + clean-PC `v1.0` installer.
 - **Wireless LAN Routing:** Re-enable direct LAN Wi-Fi streaming (`192.168.x.x:5005/5006`) once core metrology benchmarks are complete.
 
-## 3. Phase-1 Launch Model ($25 Multi-Device Wi-Fi Fleet)
-- **Entry Offer ($25 One-Time):** User purchases and downloads the standalone `EdgeCADCapture.apk` + PC Studio companion (prior to full GSI OS bundle launch).
-- **One-Time Wi-Fi Tunnel Registration:** On first setup, the host PC registers the local Wi-Fi network (Private profile + port `5005`/`5006` tunnel/listener).
-- **Unlimited Local Devices on Same Wi-Fi AP:** Once registered, the APK can be installed on **as many Android 8.0+ phones as desired** sharing that same Wi-Fi access point, feeding multi-angle streams/scans into the PC Studio pipeline.
+## 3. Staged Commercial Launch & Pricing Ladder
+- **Phase 1 Launch ($25):** Standalone `EdgeCADCapture.apk` + PC Studio companion with one-time Wi-Fi tunnel registration, installable across unlimited devices sharing the same Wi-Fi AP.
+- **Phase 2 Update (+$25):** Ships the full 3D metric reconstruction + local SLM CAD editing update.
+- **Final Phase Release (+$25, then $50 after 100 users):** Ships the complete bare-metal Treble GSI OS + full turnkey suite for an additional $25; once the first **100 users** of the final phase are reached, the standard price raises to **$50**.
