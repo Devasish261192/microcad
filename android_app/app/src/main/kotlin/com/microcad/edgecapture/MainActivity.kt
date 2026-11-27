@@ -1,0 +1,313 @@
+package com.microcad.edgecapture
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.media.ImageReader
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.microcad.edgecapture.hal.HalCapabilities
+import com.microcad.edgecapture.hal.HardwareHalManager
+import com.microcad.edgecapture.logging.SessionLogger
+import com.microcad.edgecapture.vision.EdgeYPlaneProcessor
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var hal: HardwareHalManager
+    private lateinit var logger: SessionLogger
+    private var caps: HalCapabilities? = null
+
+    private var cameraDevice: CameraDevice? = null
+    private var captureSession: CameraCaptureSession? = null
+    private var yuvReader: ImageReader? = null
+    private var jpegReader: ImageReader? = null
+    private var bgThread: HandlerThread? = null
+    private var bgHandler: Handler? = null
+
+    private var edgeBitmap by mutableStateOf<Bitmap?>(null)
+    private var statusText by mutableStateOf("Initializing HAL...")
+    private var isRecording by mutableStateOf(false)
+    private var isCalibrating by mutableStateOf(false)
+    private var fpsValue by mutableStateOf(0f)
+    private var keyframeCount by mutableStateOf(0)
+
+    private var frameCounter = 0
+    private var fpsWindowStart = System.nanoTime()
+
+    private val permLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) openBackCamera() else statusText = "Camera permission denied"
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        hal = HardwareHalManager(this)
+        logger = SessionLogger(this)
+
+        hal.onImuSample = { nanos, a, g, m ->
+            if (isRecording) logger.logImu(nanos, a, g, m)
+        }
+        hal.onProximityNear = {
+            if (isRecording) triggerKeyframe("PROXIMITY")
+        }
+
+        setContent {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+            ) {
+                edgeBitmap?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "AMOLED Edge Viewfinder",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopStart)
+                        .padding(12.dp),
+                ) {
+                    Text(
+                        text = "EdgeCAD v2.0 | ${"%.1f".format(fpsValue)} FPS | Lux=${hal.lastLux.toInt()} | KF=$keyframeCount",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                    )
+                    Text(
+                        text = statusText,
+                        color = Color.LightGray,
+                        fontSize = 11.sp,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.BottomCenter)
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    val btnColors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF1A1A1A),
+                        contentColor = Color.White,
+                    )
+                    Button(
+                        colors = btnColors,
+                        onClick = {
+                            if (!isCalibrating) {
+                                hal.beginHardIronCalibration()
+                                isCalibrating = true
+                                statusText = "Rotate phone in Figure-8 (3D Hard-Iron)..."
+                            } else {
+                                val off = hal.finishHardIronCalibration()
+                                isCalibrating = false
+                                statusText = "Mag Offset=(${off[0].toInt()}, ${off[1].toInt()}, ${off[2].toInt()})"
+                            }
+                        },
+                    ) {
+                        Text(if (isCalibrating) "Done Mag" else "Cal Mag")
+                    }
+
+                    Button(
+                        colors = btnColors,
+                        onClick = {
+                            if (!isRecording) {
+                                val c = caps ?: return@Button
+                                val dir = logger.startSession(c, hal.magOffset)
+                                isRecording = true
+                                keyframeCount = 0
+                                statusText = "Logging -> ${dir.name}"
+                            } else {
+                                isRecording = false
+                                logger.stopSession()
+                                statusText = "Session saved ($keyframeCount keyframes)"
+                            }
+                        },
+                    ) {
+                        Text(if (isRecording) "Stop Scan" else "Start Scan")
+                    }
+
+                    Button(
+                        colors = btnColors,
+                        onClick = { if (isRecording) triggerKeyframe("TAP") },
+                    ) {
+                        Text("Keyframe")
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        bgThread = HandlerThread("EdgeCamBg").apply { start() }
+        bgHandler = Handler(bgThread!!.looper)
+        hal.startSensors()
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            openBackCamera()
+        } else {
+            permLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    override fun onPause() {
+        if (isRecording) {
+            isRecording = false
+            logger.stopSession()
+        }
+        hal.stopSensors()
+        captureSession?.close(); captureSession = null
+        cameraDevice?.close(); cameraDevice = null
+        yuvReader?.close(); yuvReader = null
+        jpegReader?.close(); jpegReader = null
+        bgThread?.quitSafely(); bgThread = null
+        super.onPause()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN && isRecording) {
+            triggerKeyframe("VOL_KEY")
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openBackCamera() {
+        val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val camId = cm.cameraIdList.firstOrNull { id ->
+            cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
+                CameraCharacteristics.LENS_FACING_BACK
+        } ?: cm.cameraIdList.firstOrNull() ?: return
+
+        val probed = hal.probeCapabilities(camId)
+        caps = probed
+        statusText = "HAL: RAM=${probed.ramMb}MB (${probed.ramTier}) | Gyro=${probed.hasGyro} | VIO=${probed.vioFallbackActive}"
+
+        val w = 640
+        val h = 480
+        val outPixels = IntArray(w * h)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+
+        yuvReader = ImageReader.newInstance(w, h, ImageFormat.YUV_420_888, 2).apply {
+            setOnImageAvailableListener({ reader ->
+                val img = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+                val yPlane = img.planes[0]
+                EdgeYPlaneProcessor.renderYPlaneEdges(
+                    yBuffer = yPlane.buffer,
+                    rowStride = yPlane.rowStride,
+                    width = img.width,
+                    height = img.height,
+                    lux = hal.lastLux,
+                    outPixels = outPixels,
+                    outBitmap = bmp,
+                )
+                img.close()
+
+                frameCounter += 1
+                val now = System.nanoTime()
+                val dtSec = (now - fpsWindowStart) / 1e9f
+                if (dtSec >= 0.5f) {
+                    fpsValue = frameCounter / dtSec
+                    frameCounter = 0
+                    fpsWindowStart = now
+                    if (isRecording) logger.logContext(hal.lastLux, "STREAM", fpsValue)
+                }
+                runOnUiThread { edgeBitmap = bmp }
+            }, bgHandler)
+        }
+
+        jpegReader = ImageReader.newInstance(1280, 960, ImageFormat.JPEG, 2).apply {
+            setOnImageAvailableListener({ reader ->
+                val img = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+                val buf = img.planes[0].buffer
+                val bytes = ByteArray(buf.remaining())
+                buf.get(bytes)
+                img.close()
+                logger.saveKeyframe(bytes, hal.lastQuat, hal.lastLux)
+                runOnUiThread { keyframeCount = logger.frameCount }
+            }, bgHandler)
+        }
+
+        try {
+            cm.openCamera(camId, object : CameraDevice.StateCallback() {
+                override fun onOpened(device: CameraDevice) {
+                    cameraDevice = device
+                    val targets = listOf(yuvReader!!.surface, jpegReader!!.surface)
+                    @Suppress("DEPRECATION")
+                    device.createCaptureSession(targets, object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(session: CameraCaptureSession) {
+                            captureSession = session
+                            val req = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                addTarget(yuvReader!!.surface)
+                                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                            }
+                            session.setRepeatingRequest(req.build(), null, bgHandler)
+                        }
+                        override fun onConfigureFailed(session: CameraCaptureSession) {
+                            runOnUiThread { statusText = "Camera session configure failed" }
+                        }
+                    }, bgHandler)
+                }
+                override fun onDisconnected(device: CameraDevice) { device.close() }
+                override fun onError(device: CameraDevice, error: Int) { device.close() }
+            }, bgHandler)
+        } catch (e: Exception) {
+            statusText = "Camera deferred (${e.message?.take(40)}). Unlock & tap screen."
+        }
+    }
+
+    private fun triggerKeyframe(source: String) {
+        val dev = cameraDevice ?: return
+        val session = captureSession ?: return
+        val jpegSurface = jpegReader?.surface ?: return
+        logger.logContext(hal.lastLux, source, fpsValue)
+        val req = dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+            addTarget(jpegSurface)
+        }
+        session.capture(req.build(), null, bgHandler)
+    }
+}

@@ -16,7 +16,9 @@ experiment_logs/raw_sessions/
 
 # Android / Gradle
 .gradle/
+android_app/.gradle/
 build/
+android_app/app/build/
 local.properties
 *.iml
 .idea/
