@@ -59,6 +59,7 @@ def reconstruct_to_geometry_state(
     session_dir: Path,
     out_json: Path,
     marker_length_mm: float = 40.0,
+    shape: str = "auto",
     build_cad: bool = False,
 ) -> dict:
     """Triangulate keyframe contours into metric bounding primitives -> geometry_state.json."""
@@ -76,16 +77,29 @@ def reconstruct_to_geometry_state(
             length_mm = max(5.0, round(float(np.percentile(xs, 95) - np.percentile(xs, 5)) * mm_per_px, 2))
             width_mm = max(5.0, round(float(np.percentile(ys, 95) - np.percentile(ys, 5)) * mm_per_px, 2))
 
-    state = {
-        "schema_version": "1.0",
-        "part_name": f"Scan_{session_dir.name}",
-        "units": "mm",
-        "reconstruction_meta": {
-            "keyframes_count": len(images),
-            "aruco_detections": detections,
-            "mm_per_px": round(mm_per_px, 5),
-        },
-        "features": [
+    if shape == "cylinder":
+        outer_r = round(max(5.0, min(length_mm, width_mm) / 2.0), 2)
+        wall_mm = 1.5
+        inner_r = round(max(2.0, outer_r - wall_mm), 2)
+        cyl_h = round(max(10.0, max(length_mm, width_mm)), 2)
+        features = [
+            {
+                "id": "outer_wall",
+                "type": "cylinder",
+                "op": "union",
+                "dims_mm": {"radius": outer_r, "height": cyl_h},
+                "origin_mm": [0.0, 0.0, 0.0],
+            },
+            {
+                "id": "inner_cavity",
+                "type": "cylinder",
+                "op": "cut",
+                "dims_mm": {"radius": inner_r, "height": cyl_h},
+                "origin_mm": [0.0, 0.0, 2.0],
+            },
+        ]
+    else:
+        features = [
             {
                 "id": "scanned_body",
                 "type": "box",
@@ -97,7 +111,19 @@ def reconstruct_to_geometry_state(
                 },
                 "origin_mm": [0.0, 0.0, 0.0],
             }
-        ],
+        ]
+
+    state = {
+        "schema_version": "1.0",
+        "part_name": f"Scan_{session_dir.name}",
+        "units": "mm",
+        "reconstruction_meta": {
+            "keyframes_count": len(images),
+            "aruco_detections": detections,
+            "mm_per_px": round(mm_per_px, 5),
+            "shape_mode": shape,
+        },
+        "features": features,
     }
 
     validate_geometry_state(state)
@@ -118,6 +144,7 @@ def main() -> int:
     parser.add_argument("session_dir", type=Path, nargs="?", help="Path to SESSION_YYYYMMDD_HHMM")
     parser.add_argument("--out", type=Path, default=Path("out_cad/geometry_state.json"))
     parser.add_argument("--marker-mm", type=float, default=40.0, help="Physical ArUco marker size (mm)")
+    parser.add_argument("--shape", choices=["auto", "box", "cylinder"], default="auto", help="Primitive fit mode")
     parser.add_argument("--build-cad", action="store_true", help="Immediately compile via FreeCAD")
     parser.add_argument("--gen-board", type=Path, default=None, help="Generate ArUco calibration board PNG")
     args = parser.parse_args()
@@ -127,7 +154,11 @@ def main() -> int:
             generate_aruco_board(args.gen_board)
         if args.session_dir:
             reconstruct_to_geometry_state(
-                args.session_dir, args.out, marker_length_mm=args.marker_mm, build_cad=args.build_cad
+                args.session_dir,
+                args.out,
+                marker_length_mm=args.marker_mm,
+                shape=args.shape,
+                build_cad=args.build_cad,
             )
         if not args.gen_board and not args.session_dir:
             parser.print_help()
