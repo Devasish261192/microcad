@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Models & Large Binaries
+*.gguf
+*.img
+*.apk
+*.FCStd1
+experiment_logs/raw_sessions/
+
+# Android / Gradle
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
