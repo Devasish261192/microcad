@@ -20,7 +20,7 @@ from pc_pipeline.planar_metrology import (
     tilt_angle_from_accel,
 )
 from pc_pipeline.wifi_quad_viewer import build_quad_view, recv_exact
-from provisioner.adb_bridge import find_adb, run_adb
+from provisioner.adb_bridge import find_adb, list_devices, run_adb
 
 
 class UsbStudioApp:
@@ -49,12 +49,14 @@ class UsbStudioApp:
         self.root.after(30, self._refresh_ui)
 
     def _setup_adb_reverse(self) -> None:
-        """Establish USB ADB reverse tunnels for video (5005) and control (5006)."""
+        """Establish ADB reverse tunnels for video (5005) and control (5006)."""
         try:
             adb = find_adb()
-            run_adb(adb, ["reverse", f"tcp:{self.video_port}", f"tcp:{self.video_port}"])
-            run_adb(adb, ["reverse", f"tcp:{self.ctrl_port}", f"tcp:{self.ctrl_port}"])
-            self.adb_status = "USB ADB Tunnels Ready (5005, 5006)"
+            ready = [d["serial"] for d in list_devices(adb) if d["state"] == "device"]
+            serial = ready[0] if ready else None
+            run_adb(adb, ["reverse", f"tcp:{self.video_port}", f"tcp:{self.video_port}"], serial=serial)
+            run_adb(adb, ["reverse", f"tcp:{self.ctrl_port}", f"tcp:{self.ctrl_port}"], serial=serial)
+            self.adb_status = f"ADB Tunnels Ready ({serial or 'default'}: 5005, 5006)"
         except Exception as exc:
             self.adb_status = f"ADB Tunnel Warning: {exc}"
 
