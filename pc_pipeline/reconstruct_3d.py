@@ -61,6 +61,41 @@ def generate_satellite_cal_target(out_path: Path, size_px: int = 1200) -> None:
     print(f"Generated satellite optical calibration target -> {out_path}")
 
 
+def generate_metric_concentric_template(out_pdf: Path, out_png: Path, max_cm: int = 11) -> None:
+    """Generate exact-scale A4 printable concentric Squares (1..11 cm) & Circles (1..11 cm)."""
+    from PIL import Image, ImageDraw
+
+    dpi = 300
+    px_per_cm = dpi / 2.54  # 118.110236 px/cm at 300 DPI
+    w_px = int(round(21.0 * px_per_cm))   # A4 width: 21.0 cm
+    h_px = int(round(29.7 * px_per_cm))   # A4 height: 29.7 cm
+
+    img = Image.new("L", (w_px, h_px), 255)
+    draw = ImageDraw.Draw(img)
+
+    cx = w_px // 2
+    cy_sq = int(round(8.2 * px_per_cm))
+    cy_circ = int(round(21.2 * px_per_cm))
+
+    # Draw largest -> smallest so alternating black (odd cm) and white (even cm) nest cleanly
+    for cm in range(max_cm, 0, -1):
+        color = 0 if (cm % 2 == 1) else 255
+        half = (cm * px_per_cm) / 2.0
+        draw.rectangle([cx - half, cy_sq - half, cx + half, cy_sq + half], fill=color)
+        draw.ellipse([cx - half, cy_circ - half, cx + half, cy_circ + half], fill=color)
+
+    # 10 cm (100 mm) physical scale verification bar at bottom
+    bar_y = int(round(28.0 * px_per_cm))
+    bar_half = 5.0 * px_per_cm
+    draw.rectangle([cx - bar_half, bar_y, cx + bar_half, bar_y + 18], fill=0)
+
+    out_pdf.parent.mkdir(parents=True, exist_ok=True)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    img.save(str(out_png), dpi=(dpi, dpi))
+    img.save(str(out_pdf), "PDF", resolution=float(dpi))
+    print(f"Generated exact-scale A4 ({max_cm} cm) template -> {out_pdf} & {out_png}")
+
+
 def estimate_metric_scale_from_keyframes(
     session_dir: Path, marker_length_mm: float = 40.0
 ) -> tuple[float, int]:
@@ -185,6 +220,7 @@ def main() -> int:
     parser.add_argument("--build-cad", action="store_true", help="Immediately compile via FreeCAD")
     parser.add_argument("--gen-board", type=Path, default=None, help="Generate ArUco calibration board PNG")
     parser.add_argument("--gen-sat-target", type=Path, default=None, help="Generate satellite optical calibration PNG")
+    parser.add_argument("--gen-concentric", action="store_true", help="Generate A4 1..11 cm concentric squares & circles PDF+PNG")
     args = parser.parse_args()
 
     try:
@@ -192,6 +228,11 @@ def main() -> int:
             generate_aruco_board(args.gen_board)
         if args.gen_sat_target:
             generate_satellite_cal_target(args.gen_sat_target)
+        if args.gen_concentric:
+            generate_metric_concentric_template(
+                Path("out_cad/metric_concentric_1_11cm_A4.pdf"),
+                Path("out_cad/metric_concentric_1_11cm_A4.png"),
+            )
         if args.session_dir:
             reconstruct_to_geometry_state(
                 args.session_dir,
@@ -200,7 +241,7 @@ def main() -> int:
                 shape=args.shape,
                 build_cad=args.build_cad,
             )
-        if not args.gen_board and not args.gen_sat_target and not args.session_dir:
+        if not args.gen_board and not args.gen_sat_target and not args.gen_concentric and not args.session_dir:
             parser.print_help()
     except Exception as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

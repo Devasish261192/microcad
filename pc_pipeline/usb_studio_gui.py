@@ -14,6 +14,11 @@ import cv2
 import numpy as np
 from PIL import Image, ImageTk
 
+from pc_pipeline.planar_metrology import (
+    detect_outer_square_quad,
+    estimate_object_height_from_pnp,
+    tilt_angle_from_accel,
+)
 from pc_pipeline.wifi_quad_viewer import build_quad_view, recv_exact
 from provisioner.adb_bridge import find_adb, run_adb
 
@@ -30,6 +35,7 @@ class UsbStudioApp:
 
         self.running = True
         self.latest_quad: np.ndarray | None = None
+        self.latest_rgb: np.ndarray | None = None
         self.latest_meta: dict = {}
         self.frame_lock = threading.Lock()
         self.ctrl_conn: socket.socket | None = None
@@ -109,7 +115,8 @@ class UsbStudioApp:
         ]:
             tk.Button(ctrl, text=label, bg="#2A2A2A", fg="white", command=lambda a=act: self._send_action(a)).pack(fill=tk.X, pady=3)
 
-        tk.Button(ctrl, text="Save Quad Snapshot", bg="#005F73", fg="white", command=self._save_snapshot).pack(fill=tk.X, pady=(10, 6))
+        tk.Button(ctrl, text="Save Quad Snapshot", bg="#005F73", fg="white", command=self._save_snapshot).pack(fill=tk.X, pady=(10, 4))
+        tk.Button(ctrl, text="Measure Height (11cm)", bg="#AE2012", fg="white", command=self._measure_object_height).pack(fill=tk.X, pady=(0, 6))
 
         self.telem_var = tk.StringVar(value="FPS: -- | Lux: --")
         tk.Label(ctrl, textvariable=self.telem_var, bg="#1B1B1B", fg="#90E0EF", font=("Consolas", 9), justify="left").pack(anchor="w", pady=(8, 0))
@@ -212,6 +219,7 @@ class UsbStudioApp:
                     quad = build_quad_view(rgb_disp, edge_disp, meta, cell_size=cell_size)
                     with self.frame_lock:
                         self.latest_quad = quad
+                        self.latest_rgb = rgb_disp
                         self.latest_meta = meta
             except (EOFError, TimeoutError, OSError):
                 pass
@@ -261,6 +269,45 @@ class UsbStudioApp:
         if deg == 270:
             return cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
         return img
+
+    def _measure_object_height(self) -> None:
+        """Interactive 2-click (Base -> Top Rim) height measurement using 11 cm square + IMU tilt."""
+        with self.frame_lock:
+            if self.latest_rgb is None:
+                self.status_var.set("No frame received yet.")
+                return
+            frame = self.latest_rgb.copy()
+            meta = dict(self.latest_meta)
+
+        quad = detect_outer_square_quad(frame)
+        if quad is None:
+            self.status_var.set("11 cm square not detected! Adjust lighting/angle.")
+            return
+
+        vis = frame.copy()
+        cv2.polylines(vis, [quad.astype(np.int32)], True, (0, 255, 0), 2)
+        clicks: list[tuple[int, int]] = []
+        win = "Click BASE then TOP RIM of object (ESC to cancel)"
+
+        def on_mouse(event: int, x: int, y: int, _flags: int, _param: object) -> None:
+            if event == cv2.EVENT_LBUTTONDOWN and len(clicks) < 2:
+                clicks.append((x, y))
+                cv2.circle(vis, (x, y), 5, (0, 255, 255), -1)
+                cv2.imshow(win, vis)
+
+        cv2.imshow(win, vis)
+        cv2.setMouseCallback(win, on_mouse)
+        while len(clicks) < 2:
+            if (cv2.waitKey(30) & 0xFF) == 27:
+                cv2.destroyWindow(win)
+                return
+        cv2.destroyWindow(win)
+
+        res = estimate_object_height_from_pnp(frame, quad, clicks[0], clicks[1], square_mm=110.0)
+        tilt = tilt_angle_from_accel(meta.get("ax", 0.0), meta.get("ay", 0.0), meta.get("az", 9.8))
+        self.status_var.set(
+            f"Tilt={tilt:.1f} deg | CamH={res['camera_height_mm']}mm | ObjH={res['object_height_mm']} mm"
+        )
 
     def _refresh_ui(self) -> None:
         if not self.running:
