@@ -230,12 +230,16 @@ class MainActivity : ComponentActivity() {
         val w = 640
         val h = 480
         val outPixels = IntArray(w * h)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val bmpA = Bitmap.createBitmap(h, w, Bitmap.Config.ARGB_8888)
+        val bmpB = Bitmap.createBitmap(h, w, Bitmap.Config.ARGB_8888)
+        var useA = true
 
         yuvReader = ImageReader.newInstance(w, h, ImageFormat.YUV_420_888, 2).apply {
             setOnImageAvailableListener({ reader ->
                 val img = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
                 val yPlane = img.planes[0]
+                val targetBmp = if (useA) bmpA else bmpB
+                useA = !useA
                 EdgeYPlaneProcessor.renderYPlaneEdges(
                     yBuffer = yPlane.buffer,
                     rowStride = yPlane.rowStride,
@@ -243,7 +247,7 @@ class MainActivity : ComponentActivity() {
                     height = img.height,
                     lux = hal.lastLux,
                     outPixels = outPixels,
-                    outBitmap = bmp,
+                    outBitmap = targetBmp,
                 )
                 img.close()
 
@@ -256,7 +260,7 @@ class MainActivity : ComponentActivity() {
                     fpsWindowStart = now
                     if (isRecording) logger.logContext(hal.lastLux, "STREAM", fpsValue)
                 }
-                runOnUiThread { edgeBitmap = bmp }
+                runOnUiThread { edgeBitmap = targetBmp }
             }, bgHandler)
         }
 
