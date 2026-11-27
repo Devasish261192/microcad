@@ -223,6 +223,11 @@ class MainActivity : ComponentActivity() {
         bgThread = HandlerThread("EdgeCamBg").apply { start() }
         bgHandler = Handler(bgThread!!.looper)
         hal.startSensors()
+        controlClient.start(hostIp) { cmd -> handleControlCommand(cmd) }
+        if (intent?.getBooleanExtra("autostream", false) == true) {
+            isStreaming = true
+            wifiClient.start(hostIp)
+        }
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
             PackageManager.PERMISSION_GRANTED
@@ -295,9 +300,9 @@ class MainActivity : ComponentActivity() {
                     manualThreshold = manualEdgeThresh,
                 )
                 if (isStreaming) {
-                    val rgbJpeg = EdgeYPlaneProcessor.yuvImageToJpeg(img, quality = 65)
+                    val rgbJpeg = EdgeYPlaneProcessor.yuvImageToJpeg(img, quality = 60)
                     val edgeOut = ByteArrayOutputStream()
-                    targetBmp.compress(Bitmap.CompressFormat.PNG, 100, edgeOut)
+                    targetBmp.compress(Bitmap.CompressFormat.JPEG, 70, edgeOut)
                     val meta = JSONObject().apply {
                         put("fps", fpsValue)
                         put("lux", hal.lastLux)

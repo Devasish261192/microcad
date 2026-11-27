@@ -204,8 +204,8 @@ class UsbStudioApp:
                     edge_disp = self._rotate_bgr(edge_raw, (rot_deg - 90) % 360)
                     cell_size = (400, 300) if rot_deg in (0, 180) else (300, 400)
 
-                    gray_sharp = cv2.cvtColor(rgb_disp, cv2.COLOR_BGR2GRAY)
-                    meta["sharpness"] = float(cv2.Laplacian(gray_sharp, cv2.CV_64F).var())
+                    gray_small = cv2.resize(cv2.cvtColor(rgb_disp, cv2.COLOR_BGR2GRAY), (160, 120))
+                    meta["sharpness"] = float(cv2.Laplacian(gray_small, cv2.CV_64F).var())
                     if self.reticle_var.get():
                         self._draw_optical_reticle(edge_disp)
 
