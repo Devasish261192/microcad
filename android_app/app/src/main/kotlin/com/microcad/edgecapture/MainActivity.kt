@@ -45,13 +45,18 @@ import androidx.core.content.ContextCompat
 import com.microcad.edgecapture.hal.HalCapabilities
 import com.microcad.edgecapture.hal.HardwareHalManager
 import com.microcad.edgecapture.logging.SessionLogger
+import com.microcad.edgecapture.net.WifiStreamClient
 import com.microcad.edgecapture.vision.EdgeYPlaneProcessor
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var hal: HardwareHalManager
     private lateinit var logger: SessionLogger
+    private lateinit var wifiClient: WifiStreamClient
     private var caps: HalCapabilities? = null
+    private var hostIp = "192.168.31.251"
 
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
@@ -64,6 +69,7 @@ class MainActivity : ComponentActivity() {
     private var statusText by mutableStateOf("Initializing HAL...")
     private var isRecording by mutableStateOf(false)
     private var isCalibrating by mutableStateOf(false)
+    private var isStreaming by mutableStateOf(false)
     private var fpsValue by mutableStateOf(0f)
     private var keyframeCount by mutableStateOf(0)
 
@@ -79,6 +85,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         hal = HardwareHalManager(this)
         logger = SessionLogger(this)
+        hostIp = intent?.getStringExtra("host_ip") ?: hostIp
+        wifiClient = WifiStreamClient(hostIp, 5005)
+        if (intent?.getBooleanExtra("autostream", false) == true) {
+            isStreaming = true
+            wifiClient.start(hostIp)
+        }
 
         hal.onImuSample = { nanos, a, g, m ->
             if (isRecording) logger.logImu(nanos, a, g, m)
@@ -173,6 +185,23 @@ class MainActivity : ComponentActivity() {
                     ) {
                         Text("Keyframe")
                     }
+
+                    Button(
+                        colors = btnColors,
+                        onClick = {
+                            if (!isStreaming) {
+                                isStreaming = true
+                                wifiClient.start(hostIp)
+                                statusText = "WiFi -> $hostIp:5005"
+                            } else {
+                                isStreaming = false
+                                wifiClient.stop()
+                                statusText = "WiFi stream stopped"
+                            }
+                        },
+                    ) {
+                        Text(if (isStreaming) "WiFi ON" else "WiFi")
+                    }
                 }
             }
         }
@@ -198,6 +227,8 @@ class MainActivity : ComponentActivity() {
             isRecording = false
             logger.stopSession()
         }
+        wifiClient.stop()
+        isStreaming = false
         hal.stopSensors()
         captureSession?.close(); captureSession = null
         cameraDevice?.close(); cameraDevice = null
@@ -249,6 +280,22 @@ class MainActivity : ComponentActivity() {
                     outPixels = outPixels,
                     outBitmap = targetBmp,
                 )
+                if (isStreaming) {
+                    val rgbJpeg = EdgeYPlaneProcessor.yuvImageToJpeg(img, quality = 65)
+                    val edgeOut = ByteArrayOutputStream()
+                    targetBmp.compress(Bitmap.CompressFormat.PNG, 100, edgeOut)
+                    val meta = JSONObject().apply {
+                        put("fps", fpsValue)
+                        put("lux", hal.lastLux)
+                        put("ax", hal.lastAccel[0])
+                        put("ay", hal.lastAccel[1])
+                        put("az", hal.lastAccel[2])
+                        put("gx", hal.lastGyro[0])
+                        put("gy", hal.lastGyro[1])
+                        put("gz", hal.lastGyro[2])
+                    }.toString()
+                    wifiClient.offerFrame(meta, rgbJpeg, edgeOut.toByteArray())
+                }
                 img.close()
 
                 frameCounter += 1
