@@ -36,8 +36,9 @@ object EdgeYPlaneProcessor {
         lux: Float,
         outPixels: IntArray,
         outBitmap: Bitmap,
+        manualThreshold: Int = -1,
     ) {
-        val thresh = luxToEdgeThreshold(lux)
+        val thresh = if (manualThreshold > 0) manualThreshold else luxToEdgeThreshold(lux)
         yBuffer.rewind()
         val yBytes = ByteArray(yBuffer.remaining())
         yBuffer.get(yBytes)

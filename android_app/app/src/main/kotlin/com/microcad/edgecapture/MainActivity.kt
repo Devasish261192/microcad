@@ -45,6 +45,7 @@ import androidx.core.content.ContextCompat
 import com.microcad.edgecapture.hal.HalCapabilities
 import com.microcad.edgecapture.hal.HardwareHalManager
 import com.microcad.edgecapture.logging.SessionLogger
+import com.microcad.edgecapture.net.UsbControlClient
 import com.microcad.edgecapture.net.WifiStreamClient
 import com.microcad.edgecapture.vision.EdgeYPlaneProcessor
 import org.json.JSONObject
@@ -55,8 +56,15 @@ class MainActivity : ComponentActivity() {
     private lateinit var hal: HardwareHalManager
     private lateinit var logger: SessionLogger
     private lateinit var wifiClient: WifiStreamClient
+    private lateinit var controlClient: UsbControlClient
     private var caps: HalCapabilities? = null
-    private var hostIp = "192.168.31.251"
+    private var hostIp = "127.0.0.1"
+    private var activeCamId: String? = null
+
+    @Volatile private var exposureEv = 0
+    @Volatile private var manualEdgeThresh = -1
+    @Volatile private var autoFocusEnabled = true
+    @Volatile private var focusDist = 0f
 
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
@@ -87,10 +95,12 @@ class MainActivity : ComponentActivity() {
         logger = SessionLogger(this)
         hostIp = intent?.getStringExtra("host_ip") ?: hostIp
         wifiClient = WifiStreamClient(hostIp, 5005)
+        controlClient = UsbControlClient(hostIp, 5006)
         if (intent?.getBooleanExtra("autostream", false) == true) {
             isStreaming = true
             wifiClient.start(hostIp)
         }
+        controlClient.start(hostIp) { cmd -> handleControlCommand(cmd) }
 
         hal.onImuSample = { nanos, a, g, m ->
             if (isRecording) logger.logImu(nanos, a, g, m)
@@ -192,15 +202,15 @@ class MainActivity : ComponentActivity() {
                             if (!isStreaming) {
                                 isStreaming = true
                                 wifiClient.start(hostIp)
-                                statusText = "WiFi -> $hostIp:5005"
+                                statusText = "USB Stream -> $hostIp:5005"
                             } else {
                                 isStreaming = false
                                 wifiClient.stop()
-                                statusText = "WiFi stream stopped"
+                                statusText = "Stream stopped"
                             }
                         },
                     ) {
-                        Text(if (isStreaming) "WiFi ON" else "WiFi")
+                        Text(if (isStreaming) "USB ON" else "USB")
                     }
                 }
             }
@@ -228,6 +238,7 @@ class MainActivity : ComponentActivity() {
             logger.stopSession()
         }
         wifiClient.stop()
+        controlClient.stop()
         isStreaming = false
         hal.stopSensors()
         captureSession?.close(); captureSession = null
@@ -253,6 +264,7 @@ class MainActivity : ComponentActivity() {
             cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
                 CameraCharacteristics.LENS_FACING_BACK
         } ?: cm.cameraIdList.firstOrNull() ?: return
+        activeCamId = camId
 
         val probed = hal.probeCapabilities(camId)
         caps = probed
@@ -279,6 +291,7 @@ class MainActivity : ComponentActivity() {
                     lux = hal.lastLux,
                     outPixels = outPixels,
                     outBitmap = targetBmp,
+                    manualThreshold = manualEdgeThresh,
                 )
                 if (isStreaming) {
                     val rgbJpeg = EdgeYPlaneProcessor.yuvImageToJpeg(img, quality = 65)
@@ -332,11 +345,7 @@ class MainActivity : ComponentActivity() {
                     device.createCaptureSession(targets, object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(session: CameraCaptureSession) {
                             captureSession = session
-                            val req = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                addTarget(yuvReader!!.surface)
-                                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                            }
-                            session.setRepeatingRequest(req.build(), null, bgHandler)
+                            applyRepeatingPreview()
                         }
                         override fun onConfigureFailed(session: CameraCaptureSession) {
                             runOnUiThread { statusText = "Camera session configure failed" }
@@ -348,6 +357,82 @@ class MainActivity : ComponentActivity() {
             }, bgHandler)
         } catch (e: Exception) {
             statusText = "Camera deferred (${e.message?.take(40)}). Unlock & tap screen."
+        }
+    }
+
+    private fun applyRepeatingPreview() {
+        val dev = cameraDevice ?: return
+        val session = captureSession ?: return
+        val yuvSurface = yuvReader?.surface ?: return
+        try {
+            val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val chars = activeCamId?.let { cm.getCameraCharacteristics(it) }
+            val evRange = chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+            val maxFocus = chars?.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 10f
+
+            val req = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                addTarget(yuvSurface)
+                set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                if (evRange != null) {
+                    val clampedEv = exposureEv.coerceIn(evRange.lower, evRange.upper)
+                    set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, clampedEv)
+                }
+                if (autoFocusEnabled) {
+                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                } else {
+                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                    set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDist.coerceIn(0f, maxFocus))
+                }
+            }
+            session.setRepeatingRequest(req.build(), null, bgHandler)
+        } catch (_: Exception) {}
+    }
+
+    private fun handleControlCommand(cmd: JSONObject) {
+        when (cmd.optString("cmd")) {
+            "set_camera" -> {
+                if (cmd.has("exposure_ev")) exposureEv = cmd.getInt("exposure_ev")
+                if (cmd.has("edge_thresh")) manualEdgeThresh = cmd.getInt("edge_thresh")
+                if (cmd.has("auto_focus")) autoFocusEnabled = cmd.getBoolean("auto_focus")
+                if (cmd.has("focus_dist")) focusDist = cmd.getDouble("focus_dist").toFloat()
+                applyRepeatingPreview()
+                runOnUiThread {
+                    statusText = "Cam: EV=$exposureEv | Edge=$manualEdgeThresh | AF=$autoFocusEnabled"
+                }
+            }
+            "action" -> {
+                when (cmd.optString("type")) {
+                    "start_scan" -> runOnUiThread {
+                        if (!isRecording) {
+                            val c = caps ?: return@runOnUiThread
+                            val dir = logger.startSession(c, hal.magOffset)
+                            isRecording = true
+                            keyframeCount = 0
+                            statusText = "Logging -> ${dir.name}"
+                        }
+                    }
+                    "stop_scan" -> runOnUiThread {
+                        if (isRecording) {
+                            isRecording = false
+                            logger.stopSession()
+                            statusText = "Session saved ($keyframeCount keyframes)"
+                        }
+                    }
+                    "keyframe" -> if (isRecording) triggerKeyframe("PC_GUI")
+                    "cal_mag" -> runOnUiThread {
+                        if (!isCalibrating) {
+                            hal.beginHardIronCalibration()
+                            isCalibrating = true
+                            statusText = "Rotate phone in Figure-8..."
+                        } else {
+                            val off = hal.finishHardIronCalibration()
+                            isCalibrating = false
+                            statusText = "Mag Offset=(${off[0].toInt()},${off[1].toInt()},${off[2].toInt()})"
+                        }
+                    }
+                }
+            }
         }
     }
 
