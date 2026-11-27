@@ -84,6 +84,14 @@ class UsbStudioApp:
         # Focus Controls
         self.af_var = tk.BooleanVar(value=True)
         tk.Checkbutton(ctrl, text="Auto Focus (Continuous)", variable=self.af_var, bg="#1B1B1B", fg="white", selectcolor="#333333", command=self._send_camera).pack(anchor="w")
+        self.flash_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(ctrl, text="Flash / Torch ON", variable=self.flash_var, bg="#1B1B1B", fg="#FFD166", selectcolor="#333333", command=self._send_camera).pack(anchor="w", pady=(2, 4))
+
+        tk.Label(ctrl, text="Window Orientation", bg="#1B1B1B", fg="white").pack(anchor="w", pady=(2, 0))
+        self.orient_var = tk.StringVar(value="Auto")
+        orient_menu = ttk.Combobox(ctrl, textvariable=self.orient_var, values=["Auto", "Landscape (0)", "Portrait (90)", "Landscape (180)", "Portrait (270)"], state="readonly")
+        orient_menu.pack(fill=tk.X, pady=(0, 6))
+
         tk.Label(ctrl, text="Manual Focus Distance (Diopters)", bg="#1B1B1B", fg="white").pack(anchor="w", pady=(4, 0))
         self.focus_var = tk.DoubleVar(value=0.0)
         tk.Scale(ctrl, from_=0.0, to=10.0, resolution=0.2, orient=tk.HORIZONTAL, variable=self.focus_var, bg="#1B1B1B", fg="white", highlightthickness=0, command=lambda _: self._send_camera()).pack(fill=tk.X, pady=(0, 12))
@@ -115,6 +123,7 @@ class UsbStudioApp:
                 "edge_thresh": int(self.edge_var.get()),
                 "auto_focus": bool(self.af_var.get()),
                 "focus_dist": float(self.focus_var.get()),
+                "flash": bool(self.flash_var.get()),
             }
         )
 
@@ -183,12 +192,16 @@ class UsbStudioApp:
                     edge_bytes = recv_exact(conn, edge_len)
 
                     rgb_raw = cv2.imdecode(np.frombuffer(rgb_bytes, np.uint8), cv2.IMREAD_COLOR)
-                    edge_img = cv2.imdecode(np.frombuffer(edge_bytes, np.uint8), cv2.IMREAD_COLOR)
-                    if rgb_raw is None or edge_img is None:
+                    edge_raw = cv2.imdecode(np.frombuffer(edge_bytes, np.uint8), cv2.IMREAD_COLOR)
+                    if rgb_raw is None or edge_raw is None:
                         continue
 
-                    rgb_portrait = cv2.rotate(rgb_raw, cv2.ROTATE_90_CLOCKWISE)
-                    quad = build_quad_view(rgb_portrait, edge_img, meta, cell_size=(300, 400))
+                    rot_deg = self._resolve_rotation(meta)
+                    rgb_disp = self._rotate_bgr(rgb_raw, rot_deg)
+                    # edge_raw arrives pre-rotated 90 deg CW from raw sensor
+                    edge_disp = self._rotate_bgr(edge_raw, (rot_deg - 90) % 360)
+                    cell_size = (400, 300) if rot_deg in (0, 180) else (300, 400)
+                    quad = build_quad_view(rgb_disp, edge_disp, meta, cell_size=cell_size)
                     with self.frame_lock:
                         self.latest_quad = quad
                         self.latest_meta = meta
@@ -197,6 +210,28 @@ class UsbStudioApp:
             finally:
                 conn.close()
         srv.close()
+
+    def _resolve_rotation(self, meta: dict) -> int:
+        mode = self.orient_var.get()
+        if mode == "Landscape (0)":
+            return 0
+        if mode == "Portrait (90)":
+            return 90
+        if mode == "Landscape (180)":
+            return 180
+        if mode == "Portrait (270)":
+            return 270
+        return int(meta.get("rot_deg", 90)) % 360
+
+    @staticmethod
+    def _rotate_bgr(img: np.ndarray, deg: int) -> np.ndarray:
+        if deg == 90:
+            return cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
+        if deg == 180:
+            return cv2.rotate(img, cv2.ROTATE_180)
+        if deg == 270:
+            return cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
+        return img
 
     def _refresh_ui(self) -> None:
         if not self.running:

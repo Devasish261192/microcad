@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
     @Volatile private var manualEdgeThresh = -1
     @Volatile private var autoFocusEnabled = true
     @Volatile private var focusDist = 0f
+    @Volatile private var flashEnabled = false
 
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
@@ -306,6 +307,7 @@ class MainActivity : ComponentActivity() {
                         put("gx", hal.lastGyro[0])
                         put("gy", hal.lastGyro[1])
                         put("gz", hal.lastGyro[2])
+                        put("rot_deg", computeSensorRotationDeg(hal.lastAccel))
                     }.toString()
                     wifiClient.offerFrame(meta, rgbJpeg, edgeOut.toByteArray())
                 }
@@ -384,9 +386,23 @@ class MainActivity : ComponentActivity() {
                     set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
                     set(CaptureRequest.LENS_FOCUS_DISTANCE, focusDist.coerceIn(0f, maxFocus))
                 }
+                set(
+                    CaptureRequest.FLASH_MODE,
+                    if (flashEnabled) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF,
+                )
             }
             session.setRepeatingRequest(req.build(), null, bgHandler)
         } catch (_: Exception) {}
+    }
+
+    private fun computeSensorRotationDeg(accel: FloatArray): Int {
+        val ax = accel[0]
+        val ay = accel[1]
+        return if (kotlin.math.abs(ax) > kotlin.math.abs(ay)) {
+            if (ax >= 0f) 0 else 180
+        } else {
+            if (ay >= 0f) 90 else 270
+        }
     }
 
     private fun handleControlCommand(cmd: JSONObject) {
@@ -396,9 +412,10 @@ class MainActivity : ComponentActivity() {
                 if (cmd.has("edge_thresh")) manualEdgeThresh = cmd.getInt("edge_thresh")
                 if (cmd.has("auto_focus")) autoFocusEnabled = cmd.getBoolean("auto_focus")
                 if (cmd.has("focus_dist")) focusDist = cmd.getDouble("focus_dist").toFloat()
+                if (cmd.has("flash")) flashEnabled = cmd.getBoolean("flash")
                 applyRepeatingPreview()
                 runOnUiThread {
-                    statusText = "Cam: EV=$exposureEv | Edge=$manualEdgeThresh | AF=$autoFocusEnabled"
+                    statusText = "Cam: EV=$exposureEv | Edge=$manualEdgeThresh | AF=$autoFocusEnabled | Flash=$flashEnabled"
                 }
             }
             "action" -> {
