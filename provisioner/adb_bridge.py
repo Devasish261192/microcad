@@ -199,7 +199,12 @@ def read_thermal_and_clocks(adb_path: str, serial: str | None) -> dict[str, floa
 
 
 def stream_telemetry(
-    adb_path: str, serial: str | None, duration_sec: int, interval_sec: float, out_csv: Path
+    adb_path: str,
+    serial: str | None,
+    duration_sec: int,
+    interval_sec: float,
+    out_csv: Path,
+    append: bool = False,
 ) -> None:
     """Log live thermal and CPU clock telemetry to CSV for TC-00 / TC-01."""
     out_csv.parent.mkdir(parents=True, exist_ok=True)
@@ -214,9 +219,12 @@ def stream_telemetry(
         "cpu_max_MHz",
     ]
 
-    with out_csv.open("w", newline="", encoding="utf-8") as f:
+    write_header = not (append and out_csv.exists() and out_csv.stat().st_size > 0)
+    mode = "a" if append else "w"
+    with out_csv.open(mode, newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
-        writer.writeheader()
+        if write_header:
+            writer.writeheader()
         while True:
             elapsed = time.monotonic() - start
             if elapsed > duration_sec:
@@ -246,6 +254,7 @@ def main() -> int:
     parser.add_argument("--telemetry", action="store_true", help="Stream live thermal/CPU telemetry")
     parser.add_argument("--duration", type=int, default=10, help="Telemetry duration in seconds")
     parser.add_argument("--interval", type=float, default=1.0, help="Sampling interval in seconds")
+    parser.add_argument("--append", action="store_true", help="Append to existing telemetry CSV")
     parser.add_argument("--pull", nargs=2, metavar=("REMOTE", "LOCAL"), help="Pull files from device")
     args = parser.parse_args()
 
@@ -260,7 +269,9 @@ def main() -> int:
             )
         if args.telemetry:
             out_csv = args.out or Path("experiment_logs/benchmarks/TC00_sample.csv")
-            stream_telemetry(adb_path, args.serial, args.duration, args.interval, out_csv)
+            stream_telemetry(
+                adb_path, args.serial, args.duration, args.interval, out_csv, append=args.append
+            )
         if args.pull:
             run_adb(adb_path, ["pull", args.pull[0], args.pull[1]], serial=args.serial)
             print(f"Pulled {args.pull[0]} -> {args.pull[1]}")
