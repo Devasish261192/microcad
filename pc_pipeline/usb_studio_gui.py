@@ -41,6 +41,9 @@ class UsbStudioApp:
         self.ctrl_conn: socket.socket | None = None
         self.ctrl_lock = threading.Lock()
         self.snap_idx = 0
+        self.cam2_cap: cv2.VideoCapture | None = None
+        self.cam2_frame: np.ndarray | None = None
+        self.cam2_lock = threading.Lock()
 
         self._setup_adb_reverse()
         self._build_ui()
@@ -119,6 +122,14 @@ class UsbStudioApp:
 
         tk.Button(ctrl, text="Save Quad Snapshot", bg="#005F73", fg="white", command=self._save_snapshot).pack(fill=tk.X, pady=(10, 4))
         tk.Button(ctrl, text="Measure Height (11cm)", bg="#AE2012", fg="white", command=self._measure_object_height).pack(fill=tk.X, pady=(0, 6))
+
+        ttk.Separator(ctrl, orient="horizontal").pack(fill=tk.X, pady=4)
+        cam2_row = tk.Frame(ctrl, bg="#1B1B1B")
+        cam2_row.pack(fill=tk.X, pady=2)
+        self.cam2_var = tk.BooleanVar(value=False)
+        tk.Checkbutton(cam2_row, text="2nd CamIdx:", variable=self.cam2_var, bg="#1B1B1B", fg="#FFD166", selectcolor="#333333", command=self._toggle_cam2).pack(side=tk.LEFT)
+        self.cam2_idx_var = tk.IntVar(value=3)
+        tk.Spinbox(cam2_row, from_=0, to=6, width=3, textvariable=self.cam2_idx_var, bg="#2A2A2A", fg="white").pack(side=tk.RIGHT)
 
         self.telem_var = tk.StringVar(value="FPS: -- | Lux: --")
         tk.Label(ctrl, textvariable=self.telem_var, bg="#1B1B1B", fg="#90E0EF", font=("Consolas", 9), justify="left").pack(anchor="w", pady=(8, 0))
@@ -311,14 +322,51 @@ class UsbStudioApp:
             f"Tilt={tilt:.1f} deg | CamH={res['camera_height_mm']}mm | ObjH={res['object_height_mm']} mm"
         )
 
+    def _toggle_cam2(self) -> None:
+        if self.cam2_var.get():
+            idx = int(self.cam2_idx_var.get())
+            cap = cv2.VideoCapture(idx, cv2.CAP_DSHOW)
+            if not cap.isOpened():
+                self.cam2_var.set(False)
+                self.status_var.set(f"2nd Cam index {idx} failed to open.")
+                return
+            self.cam2_cap = cap
+            self.status_var.set(f"2nd Cam index {idx} active.")
+            threading.Thread(target=self._cam2_loop, daemon=True).start()
+        else:
+            if self.cam2_cap is not None:
+                self.cam2_cap.release()
+                self.cam2_cap = None
+            with self.cam2_lock:
+                self.cam2_frame = None
+
+    def _cam2_loop(self) -> None:
+        while self.running and self.cam2_var.get() and self.cam2_cap is not None:
+            ok, frame = self.cam2_cap.read()
+            if ok and frame is not None:
+                with self.cam2_lock:
+                    self.cam2_frame = frame
+
     def _refresh_ui(self) -> None:
         if not self.running:
             return
         with self.frame_lock:
             quad = self.latest_quad
             meta = self.latest_meta
-        if quad is not None:
-            rgb = cv2.cvtColor(quad, cv2.COLOR_BGR2RGB)
+        with self.cam2_lock:
+            c2 = self.cam2_frame
+
+        disp = quad
+        if disp is not None and c2 is not None:
+            h = disp.shape[0]
+            c2_res = cv2.resize(c2, (int(c2.shape[1] * (h / c2.shape[0])), h))
+            cv2.putText(c2_res, f"2ND CAM (IDX {self.cam2_idx_var.get()})", (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 255), 2)
+            disp = np.hstack([disp, c2_res])
+        elif disp is None and c2 is not None:
+            disp = c2
+
+        if disp is not None:
+            rgb = cv2.cvtColor(disp, cv2.COLOR_BGR2RGB)
             tk_img = ImageTk.PhotoImage(Image.fromarray(rgb))
             self.video_label.configure(image=tk_img, text="")
             self.video_label.image = tk_img
@@ -331,6 +379,8 @@ class UsbStudioApp:
 
     def close(self) -> None:
         self.running = False
+        if self.cam2_cap is not None:
+            self.cam2_cap.release()
         self.root.destroy()
 
 
