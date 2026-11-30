@@ -125,3 +125,38 @@ def measure_flat_length_from_homography(
         "p1_mm": [round(float(mapped[0, 0]), 1), round(float(mapped[0, 1]), 1)],
         "p2_mm": [round(float(mapped[1, 0]), 1), round(float(mapped[1, 1]), 1)],
     }
+
+
+def measure_circle_radius_at_height(
+    bgr: np.ndarray,
+    quad_px: np.ndarray,
+    left_rim_px: tuple[float, float],
+    right_rim_px: tuple[float, float],
+    height_mm: float,
+    square_mm: float = 120.0,
+) -> dict[str, float]:
+    """Intersect left/right rim rays with horizontal plane Z=height_mm to get diameter & radius."""
+    h, w = bgr.shape[:2]
+    fx = w * (5.23 / 7.424)
+    fy = h * (5.23 / 5.5552)
+    k_mat = np.array([[fx, 0, w / 2.0], [0, fy, h / 2.0], [0, 0, 1.0]], dtype=np.float64)
+    obj_pts = np.array(
+        [[0.0, 0.0, 0.0], [square_mm, 0.0, 0.0], [square_mm, square_mm, 0.0], [0.0, square_mm, 0.0]],
+        dtype=np.float64,
+    )
+    ok, rvec, tvec = cv2.solvePnP(obj_pts, quad_px.astype(np.float64), k_mat, np.zeros((4, 1)))
+    if not ok:
+        raise RuntimeError("solvePnP failed on calibration square.")
+    r_mat, _ = cv2.Rodrigues(rvec)
+    cam_pos = (-r_mat.T @ tvec).ravel()
+    z_plane = float(np.sign(cam_pos[2]) * height_mm)
+
+    def intersect(px: float, py: float) -> np.ndarray:
+        ray = (r_mat.T @ (np.linalg.inv(k_mat) @ np.array([px, py, 1.0]))).ravel()
+        s = (z_plane - cam_pos[2]) / ray[2]
+        return cam_pos + s * ray
+
+    p_l = intersect(*left_rim_px)
+    p_r = intersect(*right_rim_px)
+    diam = float(np.linalg.norm(p_r[:2] - p_l[:2]))
+    return {"diameter_mm": round(diam, 1), "radius_mm": round(diam / 2.0, 1)}
