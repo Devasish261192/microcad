@@ -265,12 +265,16 @@ class MainActivity : ComponentActivity() {
     }
 
     @SuppressLint("MissingPermission")
-    private fun openBackCamera() {
+    private fun openBackCamera(requestedCamId: String? = null) {
         val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val camId = cm.cameraIdList.firstOrNull { id ->
-            cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
-                CameraCharacteristics.LENS_FACING_BACK
-        } ?: cm.cameraIdList.firstOrNull() ?: return
+        val camId = if (requestedCamId != null && cm.cameraIdList.contains(requestedCamId)) {
+            requestedCamId
+        } else {
+            cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
+                    CameraCharacteristics.LENS_FACING_BACK
+            } ?: cm.cameraIdList.firstOrNull() ?: return
+        }
         activeCamId = camId
 
         val probed = hal.probeCapabilities(camId)
@@ -444,6 +448,17 @@ class MainActivity : ComponentActivity() {
             }
             "action" -> {
                 when (cmd.optString("type")) {
+                    "switch_cam" -> {
+                        val nextId = cmd.optString("camera_id", "0")
+                        runOnUiThread {
+                            captureSession?.close(); captureSession = null
+                            cameraDevice?.close(); cameraDevice = null
+                            yuvReader?.close(); yuvReader = null
+                            jpegReader?.close(); jpegReader = null
+                            openBackCamera(nextId)
+                            statusText = "Switched to Camera ID $nextId"
+                        }
+                    }
                     "start_scan" -> runOnUiThread {
                         if (!isRecording) {
                             val c = caps ?: return@runOnUiThread

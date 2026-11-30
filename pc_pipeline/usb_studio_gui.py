@@ -101,6 +101,19 @@ class UsbStudioApp:
         self.reticle_var = tk.BooleanVar(value=True)
         tk.Checkbutton(ctrl, text="Optical Reticle (Grid+Circles)", variable=self.reticle_var, bg="#1B1B1B", fg="#90E0EF", selectcolor="#333333").pack(anchor="w", pady=(0, 4))
 
+        tk.Label(ctrl, text="Phone Camera Sensor", bg="#1B1B1B", fg="white").pack(anchor="w")
+        cam_row = tk.Frame(ctrl, bg="#1B1B1B")
+        cam_row.pack(fill=tk.X, pady=(0, 6))
+        for cid, lbl in [("0", "0:Main"), ("1", "1:Front"), ("2", "2:Wide"), ("3", "3:Macro")]:
+            tk.Button(
+                cam_row,
+                text=lbl,
+                bg="#2A2A2A",
+                fg="white",
+                font=("Segoe UI", 8),
+                command=lambda c=cid: self._send_json({"cmd": "action", "type": "switch_cam", "camera_id": c}),
+            ).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=1)
+
         tk.Label(ctrl, text="Window Orientation", bg="#1B1B1B", fg="white").pack(anchor="w", pady=(2, 0))
         self.orient_var = tk.StringVar(value="Auto")
         orient_menu = ttk.Combobox(ctrl, textvariable=self.orient_var, values=["Auto", "Landscape (0)", "Portrait (90)", "Landscape (180)", "Portrait (270)"], state="readonly")
