@@ -160,3 +160,96 @@ def measure_circle_radius_at_height(
     p_r = intersect(*right_rim_px)
     diam = float(np.linalg.norm(p_r[:2] - p_l[:2]))
     return {"diameter_mm": round(diam, 1), "radius_mm": round(diam / 2.0, 1)}
+
+
+def draw_cylinder_mesh_and_projections(
+    bgr: np.ndarray,
+    quad_px: np.ndarray,
+    base_xy_mm: tuple[float, float] = (-76.5, -9.4),
+    radius_mm: float = 42.0,
+    height_mm: float = 95.0,
+    square_mm: float = 120.0,
+    view_angle_deg: float | None = None,
+) -> np.ndarray:
+    """Project a 3D meshed cylinder surface + engineering drawing (Plan/Elevation) onto frame."""
+    h, w = bgr.shape[:2]
+    fx = w * (5.23 / 7.424)
+    fy = h * (5.23 / 5.5552)
+    k_mat = np.array([[fx, 0, w / 2.0], [0, fy, h / 2.0], [0, 0, 1.0]], dtype=np.float64)
+    obj_pts = np.array(
+        [[0.0, 0.0, 0.0], [square_mm, 0.0, 0.0], [square_mm, square_mm, 0.0], [0.0, square_mm, 0.0]],
+        dtype=np.float64,
+    )
+    ok, rvec, tvec = cv2.solvePnP(obj_pts, quad_px.astype(np.float64), k_mat, np.zeros((4, 1)))
+    if not ok:
+        return bgr
+
+    r_mat, _ = cv2.Rodrigues(rvec)
+    cam_pos = (-r_mat.T @ tvec).ravel()
+    z_sign = float(np.sign(cam_pos[2]))  # negative = UP above table
+
+    if view_angle_deg is None:
+        opt_axis = (r_mat.T @ np.array([0.0, 0.0, 1.0])).ravel()
+        view_angle_deg = math.degrees(math.atan2(abs(opt_axis[2]), math.hypot(opt_axis[0], opt_axis[1])))
+
+    bx, by = base_xy_mm
+    n_seg = 24
+    angles = np.linspace(0, 2 * math.pi, n_seg, endpoint=False)
+    rings_z = [0.0, 0.33 * height_mm, 0.66 * height_mm, height_mm]
+
+    ring_pts_2d: list[np.ndarray] = []
+    for z_h in rings_z:
+        pts3d = np.column_stack(
+            [
+                bx + radius_mm * np.cos(angles),
+                by + radius_mm * np.sin(angles),
+                np.full(n_seg, z_sign * z_h),
+            ]
+        ).astype(np.float64)
+        proj, _ = cv2.projectPoints(pts3d, rvec, tvec, k_mat, np.zeros((4, 1)))
+        ring_pts_2d.append(proj.reshape(-1, 2).astype(np.int32))
+
+    out = bgr.copy()
+    overlay = bgr.copy()
+
+    # Semi-transparent top face & lateral surface shading
+    cv2.fillPoly(overlay, [ring_pts_2d[-1]], (0, 200, 255))
+    for i in range(n_seg):
+        j = (i + 1) % n_seg
+        quad_face = np.array([ring_pts_2d[0][i], ring_pts_2d[0][j], ring_pts_2d[-1][j], ring_pts_2d[-1][i]])
+        cv2.fillPoly(overlay, [quad_face], (255, 180, 0))
+    cv2.addWeighted(overlay, 0.22, out, 0.78, 0, out)
+
+    # Wireframe surface rings & vertical generators
+    for r_idx, pts2d in enumerate(ring_pts_2d):
+        color = (0, 255, 255) if r_idx in (0, len(ring_pts_2d) - 1) else (255, 220, 100)
+        thick = 2 if r_idx in (0, len(ring_pts_2d) - 1) else 1
+        cv2.polylines(out, [pts2d], True, color, thick)
+
+    for i in range(0, n_seg, 2):
+        p0 = tuple(ring_pts_2d[0][i])
+        p1 = tuple(ring_pts_2d[-1][i])
+        cv2.line(out, p0, p1, (0, 255, 180), 1)
+
+    # Top face center -> right rim radius vector
+    top_center_3d = np.array([[bx, by, z_sign * height_mm]], dtype=np.float64)
+    tc_2d, _ = cv2.projectPoints(top_center_3d, rvec, tvec, k_mat, np.zeros((4, 1)))
+    tc = tuple(tc_2d.reshape(2).astype(int))
+    tr = tuple(ring_pts_2d[-1][0])
+    cv2.line(out, tc, tr, (0, 0, 255), 2)
+    cv2.putText(out, f"R={radius_mm:.1f}mm", (tc[0] + 4, tc[1] - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1)
+
+    # Engineering Drawing Orthographic Projection inset (Top-Left: Plan + Front Elevation)
+    cv2.rectangle(out, (8, 8), (156, 138), (20, 20, 20), -1)
+    cv2.rectangle(out, (8, 8), (156, 138), (0, 220, 255), 1)
+    cv2.putText(out, f"VIEW: {view_angle_deg:.1f} deg", (14, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (0, 255, 255), 1)
+    cv2.putText(out, f"R={radius_mm:.1f}  H={height_mm:.1f}mm", (14, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (255, 255, 255), 1)
+
+    # Plan (Top View Circle) & Elevation (Front View Rect)
+    cv2.circle(out, (45, 86), 24, (0, 255, 255), 1)
+    cv2.line(out, (45, 86), (69, 86), (0, 0, 255), 1)
+    cv2.putText(out, "PLAN", (30, 128), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (180, 180, 180), 1)
+
+    cv2.rectangle(out, (92, 62), (138, 114), (0, 255, 180), 1)
+    cv2.putText(out, "ELEV", (98, 128), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (180, 180, 180), 1)
+    return out

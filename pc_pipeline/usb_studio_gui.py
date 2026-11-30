@@ -16,6 +16,7 @@ from PIL import Image, ImageTk
 
 from pc_pipeline.planar_metrology import (
     detect_outer_square_quad,
+    draw_cylinder_mesh_and_projections,
     estimate_object_height_from_pnp,
     measure_flat_length_from_homography,
     tilt_angle_from_accel,
@@ -99,7 +100,9 @@ class UsbStudioApp:
         self.flash_var = tk.BooleanVar(value=False)
         tk.Checkbutton(ctrl, text="Flash / Torch ON", variable=self.flash_var, bg="#1B1B1B", fg="#FFD166", selectcolor="#333333", command=self._send_camera).pack(anchor="w", pady=(2, 2))
         self.reticle_var = tk.BooleanVar(value=True)
-        tk.Checkbutton(ctrl, text="Optical Reticle (Grid+Circles)", variable=self.reticle_var, bg="#1B1B1B", fg="#90E0EF", selectcolor="#333333").pack(anchor="w", pady=(0, 4))
+        tk.Checkbutton(ctrl, text="Optical Reticle (Grid+Circles)", variable=self.reticle_var, bg="#1B1B1B", fg="#90E0EF", selectcolor="#333333").pack(anchor="w", pady=(0, 2))
+        self.mesh_var = tk.BooleanVar(value=True)
+        tk.Checkbutton(ctrl, text="Live 3D Cylinder Mesh + Proj", variable=self.mesh_var, bg="#1B1B1B", fg="#00F5D4", selectcolor="#333333").pack(anchor="w", pady=(0, 4))
 
         tk.Label(ctrl, text="Phone Camera Sensor", bg="#1B1B1B", fg="white").pack(anchor="w")
         cam_row = tk.Frame(ctrl, bg="#1B1B1B")
@@ -287,6 +290,17 @@ class UsbStudioApp:
                     meta["sharpness"] = float(cv2.Laplacian(gray_small, cv2.CV_64F).var())
                     if self.reticle_var.get():
                         self._draw_optical_reticle(edge_disp)
+                    if self.mesh_var.get():
+                        quad_live = detect_outer_square_quad(rgb_disp)
+                        if quad_live is not None:
+                            sq_mm = float(self.square_mm_var.get() or 120.0)
+                            tilt_live = tilt_angle_from_accel(meta.get("ax", 0.0), meta.get("ay", 0.0), meta.get("az", 9.8))
+                            edge_disp = draw_cylinder_mesh_and_projections(
+                                edge_disp,
+                                quad_live,
+                                square_mm=sq_mm,
+                                view_angle_deg=tilt_live,
+                            )
 
                     quad = build_quad_view(rgb_disp, edge_disp, meta, cell_size=cell_size)
                     with self.frame_lock:
