@@ -108,7 +108,11 @@ class UsbStudioApp:
 
         tk.Label(ctrl, text="Manual Focus Distance (Diopters)", bg="#1B1B1B", fg="white").pack(anchor="w", pady=(4, 0))
         self.focus_var = tk.DoubleVar(value=0.0)
-        tk.Scale(ctrl, from_=0.0, to=10.0, resolution=0.2, orient=tk.HORIZONTAL, variable=self.focus_var, bg="#1B1B1B", fg="white", highlightthickness=0, command=lambda _: self._send_camera()).pack(fill=tk.X, pady=(0, 12))
+        tk.Scale(ctrl, from_=0.0, to=10.0, resolution=0.2, orient=tk.HORIZONTAL, variable=self.focus_var, bg="#1B1B1B", fg="white", highlightthickness=0, command=lambda _: self._send_camera()).pack(fill=tk.X, pady=(0, 6))
+
+        tk.Label(ctrl, text="Sensor Crop Zoom (1.0x - 4.0x)", bg="#1B1B1B", fg="white").pack(anchor="w")
+        self.zoom_var = tk.DoubleVar(value=1.0)
+        tk.Scale(ctrl, from_=1.0, to=4.0, resolution=0.5, orient=tk.HORIZONTAL, variable=self.zoom_var, bg="#1B1B1B", fg="white", highlightthickness=0, command=lambda _: self._send_camera()).pack(fill=tk.X, pady=(0, 8))
 
         ttk.Separator(ctrl, orient="horizontal").pack(fill=tk.X, pady=6)
         tk.Label(ctrl, text="SCAN & CAPTURE", bg="#1B1B1B", fg="#00E5FF", font=("Segoe UI", 10, "bold")).pack(anchor="w", pady=(4, 6))
@@ -155,6 +159,7 @@ class UsbStudioApp:
                 "auto_focus": bool(self.af_var.get()),
                 "focus_dist": float(self.focus_var.get()),
                 "flash": bool(self.flash_var.get()),
+                "zoom": float(self.zoom_var.get()),
             }
         )
 

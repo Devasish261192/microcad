@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
     @Volatile private var autoFocusEnabled = true
     @Volatile private var focusDist = 0f
     @Volatile private var flashEnabled = false
+    @Volatile private var zoomFactor = 1.0f
 
     private var cameraDevice: CameraDevice? = null
     private var captureSession: CameraCaptureSession? = null
@@ -377,9 +378,22 @@ class MainActivity : ComponentActivity() {
                 val chars = activeCamId?.let { cm.getCameraCharacteristics(it) }
                 val evRange = chars?.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
                 val maxFocus = chars?.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 10f
+                val activeRect = chars?.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
 
                 val req = dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                     addTarget(yuvSurface)
+                    if (activeRect != null && zoomFactor > 1.01f) {
+                        val cx = activeRect.centerX()
+                        val cy = activeRect.centerY()
+                        val cw = (activeRect.width() / zoomFactor).toInt()
+                        val ch = (activeRect.height() / zoomFactor).toInt()
+                        set(
+                            CaptureRequest.SCALER_CROP_REGION,
+                            android.graphics.Rect(cx - cw / 2, cy - ch / 2, cx + cw / 2, cy + ch / 2),
+                        )
+                    } else if (activeRect != null) {
+                        set(CaptureRequest.SCALER_CROP_REGION, activeRect)
+                    }
                     set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                     set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
                     if (evRange != null) {
@@ -422,6 +436,7 @@ class MainActivity : ComponentActivity() {
                 if (cmd.has("auto_focus")) autoFocusEnabled = cmd.getBoolean("auto_focus")
                 if (cmd.has("focus_dist")) focusDist = cmd.getDouble("focus_dist").toFloat()
                 if (cmd.has("flash")) flashEnabled = cmd.getBoolean("flash")
+                if (cmd.has("zoom")) zoomFactor = cmd.getDouble("zoom").toFloat().coerceIn(1.0f, 4.0f)
                 applyRepeatingPreview()
                 runOnUiThread {
                     statusText = "Cam: EV=$exposureEv | Edge=$manualEdgeThresh | AF=$autoFocusEnabled | Flash=$flashEnabled"
