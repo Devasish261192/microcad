@@ -104,13 +104,13 @@ class UsbStudioApp:
         tk.Label(ctrl, text="Phone Camera Sensor", bg="#1B1B1B", fg="white").pack(anchor="w")
         cam_row = tk.Frame(ctrl, bg="#1B1B1B")
         cam_row.pack(fill=tk.X, pady=(0, 6))
-        for cid, lbl in [("0", "0:Main"), ("1", "1:Front"), ("2", "2:Wide"), ("3", "3:Macro")]:
+        for cid, lbl in [("0", "0:Main"), ("1", "1:Front"), ("2", "2:Wide"), ("3", "3:Front2"), ("52", "52:Macro")]:
             tk.Button(
                 cam_row,
                 text=lbl,
                 bg="#2A2A2A",
                 fg="white",
-                font=("Segoe UI", 8),
+                font=("Segoe UI", 7),
                 command=lambda c=cid: self._send_json({"cmd": "action", "type": "switch_cam", "camera_id": c}),
             ).pack(side=tk.LEFT, expand=True, fill=tk.X, padx=1)
 

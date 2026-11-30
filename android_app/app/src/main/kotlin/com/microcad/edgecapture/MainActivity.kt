@@ -267,14 +267,10 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("MissingPermission")
     private fun openBackCamera(requestedCamId: String? = null) {
         val cm = getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val camId = if (requestedCamId != null && cm.cameraIdList.contains(requestedCamId)) {
-            requestedCamId
-        } else {
-            cm.cameraIdList.firstOrNull { id ->
-                cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
-                    CameraCharacteristics.LENS_FACING_BACK
-            } ?: cm.cameraIdList.firstOrNull() ?: return
-        }
+        val camId = requestedCamId ?: (cm.cameraIdList.firstOrNull { id ->
+            cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) ==
+                CameraCharacteristics.LENS_FACING_BACK
+        } ?: cm.cameraIdList.firstOrNull() ?: return)
         activeCamId = camId
 
         val probed = hal.probeCapabilities(camId)
