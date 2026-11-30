@@ -253,3 +253,49 @@ def draw_cylinder_mesh_and_projections(
     cv2.rectangle(out, (92, 62), (138, 114), (0, 255, 180), 1)
     cv2.putText(out, "ELEV", (98, 128), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (180, 180, 180), 1)
     return out
+
+
+def detect_standing_object_beside_quad(
+    bgr: np.ndarray,
+    quad_px: np.ndarray,
+    square_mm: float = 120.0,
+) -> tuple[tuple[float, float], float, float] | None:
+    """Detect the primary standing object outside the calibration quad and return (base_xy_mm, radius_mm, height_mm)."""
+    h, w = bgr.shape[:2]
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 30, 95)
+
+    # Mask out the calibration square + top/bottom margins
+    mask = np.ones((h, w), dtype=np.uint8) * 255
+    pad_quad = quad_px.astype(np.int32)
+    qx0, qy0 = np.maximum(0, pad_quad.min(axis=0) - 10)
+    qx1, qy1 = np.minimum([w, h], pad_quad.max(axis=0) + 10)
+    mask[qy0:qy1, qx0:qx1] = 0
+    mask[: int(h * 0.22), :] = 0
+    mask[int(h * 0.90) :, :] = 0
+    edges = cv2.bitwise_and(edges, mask)
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
+    closed = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel)
+    cnts, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not cnts:
+        return None
+
+    # Pick largest non-trivial contour
+    best = max(cnts, key=cv2.contourArea)
+    x, y, bw, bh = cv2.boundingRect(best)
+    if bw < 20 or bh < 25:
+        return None
+
+    cx = x + bw / 2.0
+    base_px = (cx, float(y + bh))
+    top_px = (cx, float(y + bh * 0.18))  # front-top rim estimate
+
+    res_h = estimate_object_height_from_pnp(bgr, quad_px, base_px, top_px, square_mm=square_mm)
+    height_mm = max(15.0, min(250.0, float(res_h["object_height_mm"])))
+    res_r = measure_circle_radius_at_height(
+        bgr, quad_px, (float(x), float(y + bh * 0.25)), (float(x + bw), float(y + bh * 0.25)), height_mm, square_mm=square_mm
+    )
+    radius_mm = max(8.0, min(120.0, float(res_r["radius_mm"])))
+    bx, by = float(res_h["base_xy_mm"][0]), float(res_h["base_xy_mm"][1])
+    return (bx, by), radius_mm, height_mm

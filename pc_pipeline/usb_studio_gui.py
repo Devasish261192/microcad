@@ -16,6 +16,7 @@ from PIL import Image, ImageTk
 
 from pc_pipeline.planar_metrology import (
     detect_outer_square_quad,
+    detect_standing_object_beside_quad,
     draw_cylinder_mesh_and_projections,
     estimate_object_height_from_pnp,
     measure_flat_length_from_homography,
@@ -46,6 +47,9 @@ class UsbStudioApp:
         self.cam2_cap: cv2.VideoCapture | None = None
         self.cam2_frame: np.ndarray | None = None
         self.cam2_lock = threading.Lock()
+        self.smooth_quad: np.ndarray | None = None
+        self.quad_missed = 0
+        self.smooth_obj: np.ndarray | None = None  # [bx, by, radius, height]
 
         self._setup_adb_reverse()
         self._build_ui()
@@ -293,14 +297,36 @@ class UsbStudioApp:
                     if self.mesh_var.get():
                         quad_live = detect_outer_square_quad(rgb_disp)
                         if quad_live is not None:
+                            self.quad_missed = 0
+                            if self.smooth_quad is None or self.smooth_quad.shape != quad_live.shape:
+                                self.smooth_quad = quad_live.copy()
+                            else:
+                                self.smooth_quad = 0.78 * self.smooth_quad + 0.22 * quad_live
+                        else:
+                            self.quad_missed += 1
+                            if self.quad_missed > 12:
+                                self.smooth_quad = None
+
+                        if self.smooth_quad is not None:
                             sq_mm = float(self.square_mm_var.get() or 120.0)
                             tilt_live = tilt_angle_from_accel(meta.get("ax", 0.0), meta.get("ay", 0.0), meta.get("az", 9.8))
-                            edge_disp = draw_cylinder_mesh_and_projections(
-                                edge_disp,
-                                quad_live,
-                                square_mm=sq_mm,
-                                view_angle_deg=tilt_live,
-                            )
+                            det = detect_standing_object_beside_quad(rgb_disp, self.smooth_quad, square_mm=sq_mm)
+                            if det is not None:
+                                (bx, by), r_mm, h_mm = det
+                                vec = np.array([bx, by, r_mm, h_mm], dtype=np.float64)
+                                self.smooth_obj = vec if self.smooth_obj is None else (0.82 * self.smooth_obj + 0.18 * vec)
+
+                            if self.smooth_obj is not None:
+                                bx, by, r_mm, h_mm = [float(v) for v in self.smooth_obj]
+                                edge_disp = draw_cylinder_mesh_and_projections(
+                                    edge_disp,
+                                    self.smooth_quad,
+                                    base_xy_mm=(bx, by),
+                                    radius_mm=r_mm,
+                                    height_mm=h_mm,
+                                    square_mm=sq_mm,
+                                    view_angle_deg=tilt_live,
+                                )
 
                     quad = build_quad_view(rgb_disp, edge_disp, meta, cell_size=cell_size)
                     with self.frame_lock:
