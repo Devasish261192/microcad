@@ -128,6 +128,7 @@ class UsbStudioApp:
         tk.Entry(sq_row, textvariable=self.square_mm_var, width=6, bg="#2A2A2A", fg="white").pack(side=tk.RIGHT)
 
         tk.Button(ctrl, text="Save Quad Snapshot", bg="#005F73", fg="white", command=self._save_snapshot).pack(fill=tk.X, pady=(6, 4))
+        tk.Button(ctrl, text="Auto Focus Sweep (MTF)", bg="#3A86FF", fg="white", command=self._start_focus_sweep).pack(fill=tk.X, pady=(0, 4))
         tk.Button(ctrl, text="Measure Height (11cm)", bg="#AE2012", fg="white", command=self._measure_object_height).pack(fill=tk.X, pady=(0, 3))
         tk.Button(ctrl, text="Measure Flat Length (11cm)", bg="#CA6702", fg="white", command=self._measure_flat_length).pack(fill=tk.X, pady=(0, 6))
 
@@ -168,6 +169,38 @@ class UsbStudioApp:
                     self.ctrl_conn.sendall(msg)
                 except OSError:
                     self.ctrl_conn = None
+
+    def _start_focus_sweep(self) -> None:
+        """Run a live diopter focus sweep in background and lock the sharpest focus."""
+        threading.Thread(target=self._focus_sweep_worker, daemon=True).start()
+
+    def _focus_sweep_worker(self) -> None:
+        import time
+
+        best_sharp = -1.0
+        best_dist = 0.0
+        for dist in (1.5, 2.5, 3.5, 4.5, 5.5, 6.5):
+            self._send_json(
+                {
+                    "cmd": "set_camera",
+                    "auto_focus": False,
+                    "focus_dist": dist,
+                    "exposure_ev": int(self.ev_var.get()),
+                    "edge_thresh": int(self.edge_var.get()),
+                    "flash": bool(self.flash_var.get()),
+                }
+            )
+            time.sleep(0.55)
+            with self.frame_lock:
+                sharp = float(self.latest_meta.get("sharpness", 0.0))
+            if sharp > best_sharp:
+                best_sharp = sharp
+                best_dist = dist
+
+        self.af_var.set(False)
+        self.focus_var.set(best_dist)
+        self._send_camera()
+        self.status_var.set(f"Best Focus: {best_dist:.1f}D (MTF={best_sharp:.1f})")
 
     def _save_snapshot(self) -> None:
         with self.frame_lock:
