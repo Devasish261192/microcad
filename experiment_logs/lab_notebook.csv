@@ -1,3 +1,5 @@
 Date,Day_ID,Device_Model,Mode,Hypothesis,Commit_Hash,Metrics_Path
 2026-11-27,Day_0,SM-M317F,GIT_INIT,"Lock EdgeCAD-AOSP v2.0 architecture, schemas, and ADB bridge",8c98953,experiment_logs/raw_sessions/PROBE_SM-M317F_20261127_163646/device_profile.json
 2026-11-27,Day_1,SM-M317F,STOCK_WIRELESS_ADB,"Verify FreeCAD 1.0.2 CAD+SLM loop (TC-05 mock), AMOLED Y-plane capture, USB/WiFi Studio GUI, 11cm metrology, and wireless ADB",785e390,experiment_logs/benchmarks/TC05_slm_grammar_accuracy.csv
+2026-11-28,Day_2,SM-M317F,PLANNING_DUAL_CAM,"Future vision & staged $25->+$25->+$25/$50 launch planning; added --append telemetry, --sensors-live, and 2nd Windows/Virtual camera channel",1c08783,docs/FUTURE_ROADMAP.md
+2026-11-30,Day_3_START,SM-M317F,METROLOGY_TRIG,"Solve standing-object height and flat-object length on table using 11cm template + IMU tilt trigonometry",1c08783,pc_pipeline/planar_metrology.py

@@ -35,6 +35,16 @@
 
 ---
 
+## 2026-11-28 (Day 2 — Future Vision, Staged Launch & Dual-Camera/Sensor Tooling)
+- Documented staged commercialization & Wi-Fi fleet model (`$25 -> +$25 -> +$25`, `$50` after 100 users) in [FUTURE_ROADMAP.md](file:///d:/microcad/docs/FUTURE_ROADMAP.md).
+- Added `--append` telemetry logging and `--sensors-live` snapshot parser to [adb_bridge.py](file:///d:/microcad/provisioner/adb_bridge.py).
+- Added 2nd Windows/Virtual camera channel (`2nd CamIdx`) side-by-side in [usb_studio_gui.py](file:///d:/microcad/pc_pipeline/usb_studio_gui.py).
+
+## 2026-11-30 (Day 3 — Standing Height & Flat Length Metrology) [IN PROGRESS]
+- **Goal:** Measure **standing-object height** (vertical) and **flat-object length** (on table plane `Z = 0`) using the `11 cm` concentric template + phone IMU tilt trigonometry, and validate against ruler/caliper ground truth.
+
+---
+
 ## Next 3 Major Milestones (From Current Development Base)
 
 1. **Milestone 1 — Real Metrology Calibration & Baseline Benchmarks (`TC-00`–`TC-04`):**
