@@ -59,10 +59,12 @@ def estimate_object_height_from_pnp(
     obj_top_px: tuple[float, float],
     square_mm: float = 110.0,
 ) -> dict[str, Any]:
-    """Solve camera pose via solvePnP on the 110x110 mm square, then intersect ray for height H."""
+    """Solve camera pose via solvePnP on the calibration square, then intersect ray for height H."""
     h, w = bgr.shape[:2]
-    f_est = max(w, h) * 0.85
-    k_mat = np.array([[f_est, 0, w / 2.0], [0, f_est, h / 2.0], [0, 0, 1.0]], dtype=np.float64)
+    # Use Samsung Galaxy M31s Camera 0 hardware intrinsics (f=5.23mm, sensor=7.424x5.5552mm)
+    fx = w * (5.23 / 7.424)
+    fy = h * (5.23 / 5.5552)
+    k_mat = np.array([[fx, 0, w / 2.0], [0, fy, h / 2.0], [0, 0, 1.0]], dtype=np.float64)
     dist = np.zeros((4, 1), dtype=np.float64)
 
     obj_pts = np.array(
@@ -93,9 +95,33 @@ def estimate_object_height_from_pnp(
         np.dot(base_world[:2] - cam_pos[:2], ray_top[:2]) / max(1e-9, np.dot(ray_top[:2], ray_top[:2]))
     )
     height_mm = float(cam_pos[2] + s_top * ray_top[2])
+    cam_to_base_mm = float(np.linalg.norm(base_world[:2] - cam_pos[:2] + np.array([0.0, 0.0])) if False else math.hypot(math.hypot(base_world[0] - cam_pos[0], base_world[1] - cam_pos[1]), cam_pos[2]))
 
     return {
         "camera_height_mm": round(float(abs(cam_pos[2])), 1),
+        "cam_to_base_mm": round(cam_to_base_mm, 1),
         "object_height_mm": round(abs(height_mm), 1),
         "base_xy_mm": [round(float(base_world[0]), 1), round(float(base_world[1]), 1)],
+    }
+
+
+def measure_flat_length_from_homography(
+    quad_px: np.ndarray,
+    pt1_px: tuple[float, float],
+    pt2_px: tuple[float, float],
+    square_mm: float = 110.0,
+) -> dict[str, Any]:
+    """Measure Euclidean distance (mm) between two points lying flat on the table (Z = 0)."""
+    world_pts = np.array(
+        [[0.0, 0.0], [square_mm, 0.0], [square_mm, square_mm], [0.0, square_mm]],
+        dtype=np.float32,
+    )
+    h_mat = cv2.getPerspectiveTransform(quad_px.astype(np.float32), world_pts)
+    pts = np.array([[pt1_px], [pt2_px]], dtype=np.float32)
+    mapped = cv2.perspectiveTransform(pts, h_mat).reshape(2, 2)
+    dist_mm = float(np.linalg.norm(mapped[1] - mapped[0]))
+    return {
+        "length_mm": round(dist_mm, 1),
+        "p1_mm": [round(float(mapped[0, 0]), 1), round(float(mapped[0, 1]), 1)],
+        "p2_mm": [round(float(mapped[1, 0]), 1), round(float(mapped[1, 1]), 1)],
     }

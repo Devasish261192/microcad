@@ -17,6 +17,7 @@ from PIL import Image, ImageTk
 from pc_pipeline.planar_metrology import (
     detect_outer_square_quad,
     estimate_object_height_from_pnp,
+    measure_flat_length_from_homography,
     tilt_angle_from_accel,
 )
 from pc_pipeline.wifi_quad_viewer import build_quad_view, recv_exact
@@ -120,8 +121,15 @@ class UsbStudioApp:
         ]:
             tk.Button(ctrl, text=label, bg="#2A2A2A", fg="white", command=lambda a=act: self._send_action(a)).pack(fill=tk.X, pady=3)
 
-        tk.Button(ctrl, text="Save Quad Snapshot", bg="#005F73", fg="white", command=self._save_snapshot).pack(fill=tk.X, pady=(10, 4))
-        tk.Button(ctrl, text="Measure Height (11cm)", bg="#AE2012", fg="white", command=self._measure_object_height).pack(fill=tk.X, pady=(0, 6))
+        sq_row = tk.Frame(ctrl, bg="#1B1B1B")
+        sq_row.pack(fill=tk.X, pady=(6, 2))
+        tk.Label(sq_row, text="Printed Square (mm):", bg="#1B1B1B", fg="white").pack(side=tk.LEFT)
+        self.square_mm_var = tk.DoubleVar(value=110.0)
+        tk.Entry(sq_row, textvariable=self.square_mm_var, width=6, bg="#2A2A2A", fg="white").pack(side=tk.RIGHT)
+
+        tk.Button(ctrl, text="Save Quad Snapshot", bg="#005F73", fg="white", command=self._save_snapshot).pack(fill=tk.X, pady=(6, 4))
+        tk.Button(ctrl, text="Measure Height (11cm)", bg="#AE2012", fg="white", command=self._measure_object_height).pack(fill=tk.X, pady=(0, 3))
+        tk.Button(ctrl, text="Measure Flat Length (11cm)", bg="#CA6702", fg="white", command=self._measure_flat_length).pack(fill=tk.X, pady=(0, 6))
 
         ttk.Separator(ctrl, orient="horizontal").pack(fill=tk.X, pady=4)
         cam2_row = tk.Frame(ctrl, bg="#1B1B1B")
@@ -316,11 +324,48 @@ class UsbStudioApp:
                 return
         cv2.destroyWindow(win)
 
-        res = estimate_object_height_from_pnp(frame, quad, clicks[0], clicks[1], square_mm=110.0)
+        sq_mm = float(self.square_mm_var.get() or 110.0)
+        res = estimate_object_height_from_pnp(frame, quad, clicks[0], clicks[1], square_mm=sq_mm)
         tilt = tilt_angle_from_accel(meta.get("ax", 0.0), meta.get("ay", 0.0), meta.get("az", 9.8))
         self.status_var.set(
-            f"Tilt={tilt:.1f} deg | CamH={res['camera_height_mm']}mm | ObjH={res['object_height_mm']} mm"
+            f"Tilt={tilt:.1f} deg | Cam2Base={res['cam_to_base_mm']}mm | ObjH={res['object_height_mm']} mm"
         )
+
+    def _measure_flat_length(self) -> None:
+        """Interactive 2-click flat length (mm) on the table plane (Z=0) using 11 cm homography."""
+        with self.frame_lock:
+            if self.latest_rgb is None:
+                self.status_var.set("No frame received yet.")
+                return
+            frame = self.latest_rgb.copy()
+
+        quad = detect_outer_square_quad(frame)
+        if quad is None:
+            self.status_var.set("11 cm square not detected! Adjust lighting/angle.")
+            return
+
+        vis = frame.copy()
+        cv2.polylines(vis, [quad.astype(np.int32)], True, (0, 255, 0), 2)
+        clicks: list[tuple[int, int]] = []
+        win = "Click START then END of flat object (ESC to cancel)"
+
+        def on_mouse(event: int, x: int, y: int, _flags: int, _param: object) -> None:
+            if event == cv2.EVENT_LBUTTONDOWN and len(clicks) < 2:
+                clicks.append((x, y))
+                cv2.circle(vis, (x, y), 5, (0, 255, 255), -1)
+                cv2.imshow(win, vis)
+
+        cv2.imshow(win, vis)
+        cv2.setMouseCallback(win, on_mouse)
+        while len(clicks) < 2:
+            if (cv2.waitKey(30) & 0xFF) == 27:
+                cv2.destroyWindow(win)
+                return
+        cv2.destroyWindow(win)
+
+        sq_mm = float(self.square_mm_var.get() or 110.0)
+        res = measure_flat_length_from_homography(quad, clicks[0], clicks[1], square_mm=sq_mm)
+        self.status_var.set(f"Flat Length = {res['length_mm']} mm")
 
     def _toggle_cam2(self) -> None:
         if self.cam2_var.get():
