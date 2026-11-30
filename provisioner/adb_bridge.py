@@ -154,6 +154,39 @@ def probe_device(adb_path: str, serial: str | None, out_path: Path | None) -> di
     return profile
 
 
+def read_live_sensors(adb_path: str, serial: str | None) -> list[dict[str, str]]:
+    """Parse the latest cached reading for each active sensor from dumpsys sensorservice."""
+    out = run_adb(adb_path, ["shell", "dumpsys sensorservice"], serial=serial)
+    results: list[dict[str, str]] = []
+    current_name: str | None = None
+    last_event: dict[str, str] | None = None
+
+    for line in out.splitlines():
+        hdr = re.match(r"^([^:\n]+):\s+last\s+\d+\s+events", line.strip())
+        if hdr:
+            if current_name and last_event:
+                results.append(last_event)
+            current_name = hdr.group(1).strip()
+            last_event = None
+            continue
+        if current_name:
+            ev = re.match(r"^\s*\d+\s+\(ts=[^,]+,\s*wall=([^)]+)\)\s+(.+)$", line)
+            if ev:
+                last_event = {
+                    "sensor": current_name,
+                    "wall_time": ev.group(1).strip(),
+                    "values": ev.group(2).strip().rstrip(","),
+                }
+            elif line.strip() == "" or line.startswith("Active sensors:"):
+                if last_event:
+                    results.append(last_event)
+                current_name = None
+                last_event = None
+    if current_name and last_event:
+        results.append(last_event)
+    return results
+
+
 def read_thermal_and_clocks(adb_path: str, serial: str | None) -> dict[str, float | int]:
     """Read SoC thermal zones (C) and CPU cluster frequencies (MHz) in one shell call."""
     cmd = (
@@ -250,6 +283,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="MicroCAD CLI ADB Bridge")
     parser.add_argument("--serial", help="Target ADB device serial", default=None)
     parser.add_argument("--probe", action="store_true", help="Probe device & export device_profile.json")
+    parser.add_argument("--sensors-live", action="store_true", help="Print latest reading for all active sensors")
     parser.add_argument("--out", type=Path, help="Output file path", default=None)
     parser.add_argument("--telemetry", action="store_true", help="Stream live thermal/CPU telemetry")
     parser.add_argument("--duration", type=int, default=10, help="Telemetry duration in seconds")
@@ -267,6 +301,9 @@ def main() -> int:
                 f"Treble={profile['treble_enabled']} | RAM={profile['ram_mb']}MB ({profile['ram_tier']}) | "
                 f"Sensors={len(profile['sensors_available'])}"
             )
+        if args.sensors_live:
+            for item in read_live_sensors(adb_path, args.serial):
+                print(f"{item['sensor']:34s} | {item['wall_time']} | {item['values']}")
         if args.telemetry:
             out_csv = args.out or Path("experiment_logs/benchmarks/TC00_sample.csv")
             stream_telemetry(
@@ -275,7 +312,7 @@ def main() -> int:
         if args.pull:
             run_adb(adb_path, ["pull", args.pull[0], args.pull[1]], serial=args.serial)
             print(f"Pulled {args.pull[0]} -> {args.pull[1]}")
-        if not (args.probe or args.telemetry or args.pull):
+        if not (args.probe or args.sensors_live or args.telemetry or args.pull):
             for dev in list_devices(adb_path):
                 print(dev["raw"])
     except Exception as exc:
